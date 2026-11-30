@@ -38,7 +38,7 @@ The [docs site](https://coffeemethod.github.io/KokoroGUI/) walks through each wo
 -   Loudness normalizing, delivery presets, stems, transcripts, tags and M4B export
 -   A [command line and MCP server](docs/cli.html), and LuxTTS as an optional engine
 -   Find and replace, several clips selected at once, guide takes, filler word removal and 0.5x to 2x playback
--   A tooltip on every control, and a window that can be translated (Options > Language)
+-   A tooltip on every control, and the window in Spanish, French, Portuguese, Japanese, Chinese or Hindi (Options > Language)
 
 The [changes page](docs/changes.html) lists everything, with what each update does to existing projects.
 
