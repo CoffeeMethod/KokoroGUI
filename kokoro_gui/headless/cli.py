@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import threading
+import warnings
 from typing import Optional
 
 from kokoro_gui.engine import runtime
@@ -146,6 +147,10 @@ class _Session:
 
     def status(self, engine_id: str, message: str, is_error: bool) -> None:
         self.event(event="status", engine=engine_id, message=message, error=is_error)
+
+    def python_warning(self, message, category, _filename, _lineno, _file=None, _line=None) -> None:
+        """Stands in for `warnings.showwarning`, which writes plain text."""
+        self.event(event="warning", message=f"{category.__name__}: {message}")
 
     def prepare_storage(self) -> None:
         """`runtime.prepare_storage`, with what it prints (a folder it made
@@ -381,11 +386,13 @@ def _not_the_mac_note(record: logging.LogRecord) -> bool:
 def main(argv: Optional[list] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     logging.getLogger(_TORCH_REDIRECTS).addFilter(_not_the_mac_note)
+    show_warning = warnings.showwarning
     with stdio.guard() as guard:
         session = None
         try:
             args = build_parser().parse_args(argv)
             session = _Session(args, guard, argv)
+            warnings.showwarning = session.python_warning
             _run(session)
             return EXIT_OK
         except HeadlessError as e:
@@ -397,6 +404,8 @@ def main(argv: Optional[list] = None) -> int:
             return int(e.code or 0)
         except BrokenPipeError:
             return EXIT_INTERRUPTED
+        finally:
+            warnings.showwarning = show_warning
 
 
 def _report(error: HeadlessError, guard, as_json: bool) -> int:

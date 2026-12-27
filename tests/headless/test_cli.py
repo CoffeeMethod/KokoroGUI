@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 
 import numpy as np
 import pytest
@@ -57,6 +58,18 @@ def stdin(monkeypatch):
 
 def events(err):
     return [json.loads(line) for line in err.splitlines()]
+
+
+def plain_lines(err):
+    """The lines that aren't JSON. All of them, so one run on a platform
+    shows everything its libraries print."""
+    found = []
+    for line in err.splitlines():
+        try:
+            json.loads(line)
+        except ValueError:
+            found.append(line)
+    return found
 
 
 # -- listings -------------------------------------------------------------------------
@@ -138,6 +151,15 @@ def test_making_a_folder_private_is_a_warning_event(fake, run, isolated_dirs):
     warnings = [e["message"] for e in events(err) if e["event"] == "warning"]
     assert code == 0 and "private to this user" not in out
     assert any(str(isolated_dirs.cache_dir) in m and "private to this user" in m for m in warnings)
+
+
+def test_a_python_warning_is_a_warning_event(fake, run):
+    before = warnings.showwarning
+    fake.speak = lambda text: warnings.warn("No GPU.", UserWarning, stacklevel=1)
+    _code, _out, err = run("say", "Hello.", "--engine", "fake")
+    assert {"event": "warning", "message": "UserWarning: No GPU."} in events(err)
+    assert run("say", "Hello.", "--engine", "fake", "--quiet")[2] == ""
+    assert warnings.showwarning is before
 
 
 def test_torchs_note_on_a_mac_stays_off_stderr(run, caplog):
@@ -535,7 +557,7 @@ def test_a_process_reads_stdin_and_writes_only_the_result(tmp_path):
                           input="Hello there.".encode(), capture_output=True, cwd=tmp_path, env=environment(), timeout=180)
     assert done.returncode == 0, done.stderr
     assert done.stdout[:4] == b"RIFF" and len(sf.read(io.BytesIO(done.stdout))[0]) > 2400
-    assert all(json.loads(line) for line in done.stderr.decode().splitlines())
+    assert plain_lines(done.stderr.decode()) == []
 
 
 def test_a_detached_process_outlives_its_parent(tmp_path):
@@ -553,7 +575,7 @@ def test_a_detached_process_outlives_its_parent(tmp_path):
         time.sleep(0.1)
     while not log.read_bytes().strip() and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert json.loads(log.read_text())["reason"] == "disabled"
+    assert plain_lines(log.read_text()) == [] and json.loads(log.read_text())["reason"] == "disabled"
     assert files_under(tmp_path / "out") == ["Book.tbaw", "Book.wav"]
 
 
