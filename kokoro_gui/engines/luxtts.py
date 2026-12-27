@@ -25,6 +25,8 @@ from kokoro_gui.i18n import N_, tr
 
 MODEL_ID = "YatharthS/LuxTTS"
 UPSTREAM_REVISION = "28ae6a61151684fffc9d1a7aa15eafa02286fe0b"
+INSTALL_COMMANDS = ("python -m pip install -r requirements-luxtts.txt\n"
+                    "python -m pip install --no-deps -r requirements-luxtts-nodeps.txt")
 LuxTTSReferenceStore = ReferenceStore("luxtts", requires_transcript=False)
 DEFAULTS = {
     "num_steps": 4, "guidance_scale": 3.0, "t_shift": 0.9,
@@ -37,8 +39,8 @@ def _load_lux(device):
         from zipvoice.luxvoice import LuxTTS
     except ImportError as error:
         raise RuntimeError(tr("LuxTTS dependencies are missing. In the app's Python environment, "
-                              "run: python -m pip install -r requirements-luxtts.txt. "
-                              "Details: {error}", error=error)) from error
+                              "run: {commands}. "
+                              "Details: {error}", commands=INSTALL_COMMANDS, error=error)) from error
     return LuxTTS(MODEL_ID, device=device, threads=2)
 
 

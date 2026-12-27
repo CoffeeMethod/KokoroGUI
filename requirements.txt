@@ -1,7 +1,8 @@
 beautifulsoup4==4.14.3
 EbookLib==0.20
 kokoro==0.9.4
-numpy==2.4.1
+# 2.4.6 is the last numpy for Python 3.11.
+numpy==2.4.6
 pypdf==6.16.1
 packaging
 scipy
@@ -12,13 +13,16 @@ mutagen==1.48.1
 # 0.9.24 and 0.9.25 Linux wheels are built with -march=native and die with SIGILL
 # on AMD Zen 3 (GitHub's ubuntu runners): spotify/pedalboard#454. 0.9.23 imports there.
 pedalboard==0.9.23
-soundfile==0.13.1
+soundfile==0.14.0
 sounddevice
-torch==2.13.0
+# Not 2.16: it removed torch.jit.script, which Kokoro's G2P needs (curated-transformers, through misaki).
+torch==2.15.0
 PySide6==6.11.2
-transformers==4.57.6
-torchaudio>=2.5.0
-safetensors>=0.4
+transformers==5.27.1
+# headless/host.py's download gate replaces this package's HTTP client; run tests/headless after a bump.
+huggingface_hub==2.8.0
+torchaudio==2.11.1
+safetensors==0.8.0
 librosa==0.11.0
 vosk
 # Whisper ASR (kokoro_gui/engine/asr.py); weights download on first use.

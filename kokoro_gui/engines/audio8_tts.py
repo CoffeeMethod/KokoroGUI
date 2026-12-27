@@ -18,17 +18,12 @@ patch them. Two things differ from both other backends:
    `KPipeline` is - see `_get_model` below for why; the runner serializes
    `synthesize` calls.
 
-`transformers` itself is only imported inside `_get_model()`, not at this
-module's top level - though it's already an indirect hard dependency of
-this app regardless (the `kokoro` package imports it internally), so that
-isn't actually deferring much on its own. What genuinely stays deferred
-until `init_pipeline_async`/first generation: `AutoModel.from_pretrained(...)`
-actually running - the network fetch (first run) and the model weights
-landing in memory - so a user who never switches to this engine never pays
-that cost merely by the `kokoro_gui.engines` package registering it at
-startup. Loads with `trust_remote_code=True` (the model ships custom
-modeling code in its HF repo) - see this module's sibling
-kokoro_gui/engine/asr.py for the same note about what that means.
+The model's code is this project's own fork, `kokoro_gui/vendor/arktts/`
+(see its README.md): plain PyTorch, no transformers, and nothing downloaded
+is ever run as code. It is imported inside `_get_model()`, so the network
+fetch (first run) and the weights landing in memory wait for
+`init_pipeline_async`/first generation, and a user who never switches to
+this engine never pays for it.
 """
 from __future__ import annotations
 
@@ -48,10 +43,10 @@ from kokoro_gui.engines.registry import register_engine
 from kokoro_gui.engines.voice_store import ReferenceStore
 from kokoro_gui.i18n import N_, tr
 
+# Part of every Audio8 segment key (`engine_version`), so it never changes while the weights are the
+# same: a new value marks every Audio8 clip in every project stale. Where the weights are downloaded
+# from is `REPO_ID` and `REVISION` in kokoro_gui/vendor/arktts/loading.py.
 TTS_MODEL_ID = "Audio8/Audio8-TTS-Preview-0.6b"
-# Pinned because the repo ships code we run (trust_remote_code). To bump: read the new commit with
-# HfApi().model_info(TTS_MODEL_ID).sha, review the diff on the Hub, paste it here.
-TTS_MODEL_REVISION = "20e519d6e2c485ea1544f95f1fcaa6de6712bfc2"
 SAMPLE_RATE = 44100
 
 # Where a `.tbaw` project keeps the references it bundles (relative to the
@@ -132,22 +127,12 @@ def _get_model():
         if _model is not None:
             return _model, _processor
         try:
-            from transformers import AutoModel, AutoProcessor
-        except ImportError as e:
-            raise RuntimeError(
-                tr("The Audio8 engine needs the 'transformers' package "
-                   "(pip install -r requirements.txt).")
-            ) from e
-        try:
-            processor = AutoProcessor.from_pretrained(
-                TTS_MODEL_ID, revision=TTS_MODEL_REVISION, trust_remote_code=True
-            )
-            model = AutoModel.from_pretrained(
-                TTS_MODEL_ID, revision=TTS_MODEL_REVISION, trust_remote_code=True
-            )
+            from kokoro_gui.vendor.arktts import load_model
+
+            _model, _processor = load_model()
         except Exception as e:
+            _model = _processor = None
             raise RuntimeError(tr("Failed to load {tts_model_id}: {error}", tts_model_id=TTS_MODEL_ID, error=e)) from e
-        _model, _processor = model, processor
         return _model, _processor
 
 
@@ -347,10 +332,10 @@ class Audio8Engine(EngineRunner):
         This is the one genuine "reference audio -> tensor" step: the model
         encodes `reference_audio_values` into `reference_codes` via its own
         audio codec (`ArkttsModel.encode_audio`, a real forward pass through
-        `ArkttsCodec` - not free) inside `_prepare_prompt` on *every*
+        `ArkttsCodec` - not free) on *every*
         `generate`/`generate_audio` call that's given raw audio. Passing
         `reference_codes=` instead (which `ArkttsProcessor.__call__` accepts
-        as a path it `np.load`s itself, per `processing_arktts.py`) skips
+        as a path it `np.load`s itself) skips
         that re-encode entirely - the same reference wav produces identical
         codes every time, so encoding it once and reusing the codes across
         every segment/chunk that shares a voice reference is a correctness-
@@ -373,7 +358,6 @@ class Audio8Engine(EngineRunner):
             with _model_lock:
                 probe = processor(
                     text="x", reference_audio=ref_wav_path, reference_text=ref_transcript,
-                    return_tensors="pt",
                 )
                 codes, code_lengths = model.encode_audio(
                     probe["reference_audio_values"], probe["reference_audio_lengths"],
@@ -413,27 +397,9 @@ class Audio8Engine(EngineRunner):
         arrives here via `Audio8Model.synthesize` with its own values, so
         two chunks on two worker threads never read each other's settings.
 
-        Checked against the installed model's actual `processing_arktts.py`/
-        `modeling_arktts.py` (the model card guess this originally shipped
-        with was wrong on every point below):
-
-        - The processor's real kwargs are `reference_audio`/`reference_text`,
-          not `ref_audio`/`ref_text`.
-        - Neither `ArkttsProcessor.__call__` nor `ArkttsModel.generate` take
-          a `language` or `speed` argument at all - both raise `TypeError`
-          on any kwarg they don't recognize, which is what surfaced as
-          "Unexpected processor arguments: [...]". `speed`/`lang_code` stay
-          in this method's signature only so it keeps matching
-          `SynthesisModel.synthesize`'s generic
-          `(text, voice, speed, lang_code)` shape shared with Kokoro/Dummy -
-          the model always synthesizes at its own pace and infers language
-          from the text itself, so both are accepted here and silently
-          unused rather than forwarded.
-        - `processor.decode(...)` is just `tokenizer.decode` (text token
-          decoding) - it was never how to get audio out. The real path is
-          `model.generate(**inputs)` -> codes -> `model.decode_audio(codes)`,
-          or the combined `model.generate_audio(**inputs, ...)` used below,
-          which returns `(waveforms, lengths, codes)` directly.
+        `speed` and `lang_code` are accepted and unused, to match the
+        `(text, voice, speed, lang_code)` shape shared with Kokoro/Dummy: the
+        model speaks at its own pace and infers the language from the text.
 
         When `cache_reference_codes` is on, looks up/populates a persisted reference-codes cache first (see
         `_reference_codes_path`) and passes `reference_codes=` instead of
@@ -455,20 +421,19 @@ class Audio8Engine(EngineRunner):
         with _model_lock:
             if cached_codes_path:
                 # `reference_text` isn't only an input to the audio encode -
-                # `ArkttsProcessor._prompt_segments` bakes it into the *text*
+                # `ArkttsProcessor._prompt` bakes it into the *text*
                 # prompt tokens whenever `has_reference` is True (set by
                 # either `reference_audio` or `reference_codes`), so it's
                 # still required here even though the audio side is cached.
                 inputs = processor(
                     text=text, reference_codes=cached_codes_path,
-                    reference_text=ref_transcript or None, return_tensors="pt",
+                    reference_text=ref_transcript or None,
                 )
             else:
                 inputs = processor(
                     text=text,
                     reference_audio=ref_wav_path or None,
                     reference_text=ref_transcript or None,
-                    return_tensors="pt",
                 )
             waveforms, lengths, _codes = model.generate_audio(
                 **inputs, max_new_tokens=sampling["max_new_tokens"], temperature=sampling["temperature"],

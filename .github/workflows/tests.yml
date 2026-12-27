@@ -22,7 +22,7 @@ jobs:
     # (tests/test_mixer_transport.py needs QtCore only), so the Linux leg
     # needs no Qt runtime libraries and no QT_QPA_PLATFORM. It still needs
     # libportaudio2, the system PortAudio library `sounddevice` dlopens.
-    # macOS needs brew's portaudio. torch 2.13.0 and pedalboard 0.9.23 both
+    # macOS needs brew's portaudio. torch 2.15.0 and pedalboard 0.9.23 both
     # ship macOS arm64 wheels for Python 3.11.
     strategy:
       fail-fast: false

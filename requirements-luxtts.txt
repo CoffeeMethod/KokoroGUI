@@ -1,7 +1,19 @@
-# Optional: install after requirements.txt, using the same Python environment.
-# Pin the LuxTTS fork of Zipvoice and its matching custom vocoder, not PyPI Zipvoice.
+# Optional: LuxTTS. Install after requirements.txt, in the same Python environment, in two steps:
+#   python -m pip install -r requirements-luxtts.txt
+#   python -m pip install --no-deps -r requirements-luxtts-nodeps.txt
+# This file is everything the LuxTTS fork of Zipvoice needs that requirements.txt doesn't have. The fork
+# itself is in the second file, because it asks for transformers 4.57.6 or older, which has known
+# security holes. It runs on the app's version.
 --find-links https://k2-fsa.github.io/icefall/piper_phonemize.html
-zipvoice @ git+https://github.com/ysharma3501/LuxTTS.git@28ae6a61151684fffc9d1a7aa15eafa02286fe0b
 linacodec @ git+https://github.com/ysharma3501/LinaCodec.git@c0ae7c7285e121475c27592cfbb600624b714290
-# Retain the app's transformers API compatibility.
-transformers==4.57.6
+cn2an
+inflect
+jieba
+lhotse
+onnxruntime
+piper-phonemize
+pydub
+pypinyin
+setuptools<81
+tensorboard
+vocos

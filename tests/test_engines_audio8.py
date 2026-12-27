@@ -94,7 +94,7 @@ def test_config_schema_shape(audio8_engine):
 
 def test_importing_module_does_not_load_the_model():
     """Importing this module (which happens at every app startup, to
-    register the backend) must not trigger `AutoModel.from_pretrained`/a
+    register the backend) must not trigger a model load or a
     download - only `init_pipeline_async`/first generation does.
     (`transformers` itself is already an indirect hard dependency via the
     `kokoro` package, so the meaningful guarantee is "no model load", not
@@ -218,12 +218,12 @@ def _make_fake_model_and_processor(monkeypatch):
     calls = {"processor": [], "encode_audio": 0, "generate_audio": []}
 
     def fake_processor(text, reference_audio=None, reference_text=None,
-                        reference_codes=None, return_tensors="pt"):
+                        reference_codes=None):
         calls["processor"].append({
             "text": text, "reference_audio": reference_audio,
             "reference_text": reference_text, "reference_codes": reference_codes,
         })
-        # Mirrors the real `ArkttsProcessor._prompt_segments` constraint:
+        # Mirrors the real `ArkttsProcessor._prompt` constraint:
         # `reference_text` is required whenever *either* reference kwarg is
         # given - it's baked into the text prompt tokens, not just an audio-
         # encode input. Enforcing it here is what caught the real bug where
@@ -255,7 +255,7 @@ def test_reference_codes_path_none_without_a_fingerprintable_file(audio8_engine)
 
 def test_reference_codes_path_none_without_a_transcript(audio8_engine, a_wav):
     # A fresh (uncached) reference can't be encoded without reference_text -
-    # `ArkttsProcessor._prompt_segments` requires it whenever reference audio
+    # `ArkttsProcessor._prompt` requires it whenever reference audio
     # is given (see generate_segment's docstring).
     assert audio8_engine._reference_codes_path(a_wav, "") is None
 

@@ -27,9 +27,9 @@ KokoroGUI is a desktop app that reads files you give it. The parts worth a secon
   resolver sanitizes with `os.path.basename()`. A name that escapes its directory is a bug.
 - Text input: `.txt`, `.pdf` (`pypdf`) and `.epub` (`ebooklib` + BeautifulSoup) go through
   `kokoro_gui/engine/text_extraction.py`.
-- The Audio8 TTS and ASR models load from Hugging Face with `trust_remote_code=True`. That's a
-  property of those models, not something the app can turn off; the app never downloads anything
-  else at runtime.
+- Models download from Hugging Face on first use, as data. The code that runs Audio8 is in this
+  repository (`kokoro_gui/vendor/arktts/`, `kokoro_gui/engine/audio8_asr.py`), and nothing loads
+  with `trust_remote_code`. The two Audio8 models come from a pinned commit.
 
 Out of scope: anything that needs the attacker to already run code as your user, and denial of
 service by feeding the app an enormous document.

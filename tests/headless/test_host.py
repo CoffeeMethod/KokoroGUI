@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import requests
+import httpx2
 
 from kokoro_gui.engine.runner import EngineRunner, ModelBase
 from kokoro_gui.engines import registry
@@ -52,8 +52,8 @@ def network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", connect, raising=False)
     monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: touched(f"getaddrinfo {host}"))
-    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send",
-                        lambda self, request, *a, **k: touched(f"send {request.url}"))
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request",
+                        lambda self, request: touched(f"send {request.url}"))
     yield attempts
     assert attempts == [] or attempts.expected
 
@@ -73,20 +73,18 @@ def state():
 
     import spacy.cli
 
-    return lambda: (dict(os.environ), constants.HF_HUB_OFFLINE, hub._is_offline_mode, hub.hf_hub_download,
-                    _http._GLOBAL_BACKEND_FACTORY, spacy.cli.download)
+    return lambda: (dict(os.environ), constants.HF_HUB_OFFLINE, hub.hf_hub_download,
+                    _http._GLOBAL_CLIENT_FACTORY, spacy.cli.download)
 
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch, state):
     """No test starts with the gate's variables set or leaves one changed."""
     from huggingface_hub import constants
-    from transformers.utils import hub
 
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", host_module.ALLOW_DOWNLOAD_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
-    monkeypatch.setattr(hub, "_is_offline_mode", False)
     yield
     assert host_module._GATE._holders == 0 and host_module._GATE._undo == []
 
@@ -95,12 +93,10 @@ def clean(monkeypatch, state):
 def hub_cache(monkeypatch, tmp_path):
     """An empty Hugging Face cache, and a function that puts files in it."""
     from huggingface_hub import constants
-    from transformers.utils import hub
 
     root = tmp_path / "hf"
     root.mkdir()
     monkeypatch.setattr(constants, "HF_HUB_CACHE", str(root))
-    monkeypatch.setattr(hub, "TRANSFORMERS_CACHE", str(root))
 
     def put(repo, files):
         base = root / ("models--" + repo.replace("/", "--"))
@@ -393,8 +389,7 @@ def test_transformers_with_an_uncached_config(fake, make_host, hub_cache):
 
 
 def test_transformers_with_a_cached_config_and_no_weights(fake, make_host, hub_cache):
-    """transformers 4.57 gated ends in `AttributeError: 'NoneType' object has
-    no attribute 'endswith'`, with no trace of the missing file."""
+    """The message names the missing file."""
     from transformers import AutoModel
 
     hub_cache("acme/model", {"config.json": json.dumps({
@@ -403,7 +398,7 @@ def test_transformers_with_a_cached_config_and_no_weights(fake, make_host, hub_c
     fake(load=lambda: AutoModel.from_pretrained("acme/model"))
     error = load_error(make_host())
     assert error.code == "model_not_downloaded" and "model.safetensors" in error.message
-    assert cause_names(error) == ["AttributeError"]
+    assert cause_names(error)[0] == "OSError"
 
 
 def test_an_empty_snapshot_download(fake, make_host, hub_cache):
@@ -471,7 +466,7 @@ def test_the_hubs_variable_alone_does_nothing_once_it_is_imported(monkeypatch, e
     """Why the gate does more than set it."""
     from huggingface_hub.utils import _http
 
-    _http.reset_sessions()
+    _http.close_session()
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     with pytest.raises(NetworkTouched):
         hub_file()
@@ -509,7 +504,7 @@ with download_gate(False):
         raise SystemExit("not refused")
 assert not hub.is_offline_mode() and not constants.HF_HUB_OFFLINE
 assert "HF_HUB_OFFLINE" not in os.environ
-assert all(type(a).__name__ == "UniqueRequestIdAdapter" for a in get_session().adapters.values())
+assert type(get_session()._transport).__name__ == "HTTPTransport"
 print("ok")
 """
 
@@ -522,8 +517,8 @@ def test_gated_before_the_hub_and_transformers_are_imported():
 
 
 def test_allowed_after_gated_and_gated_after_allowed(fake, make_host, expect_network, hub_cache):
-    """The hub keeps one session per thread, so a kept one would carry the
-    gate, or its absence, into the next load. These run on one pool thread."""
+    """The hub keeps its client, so a kept one would carry the gate, or its
+    absence, into the next load. These run on one pool thread."""
     thread_ids = set()
 
     def load():
@@ -592,19 +587,25 @@ def test_the_users_own_offline_setting_is_kept(monkeypatch):
 
 def test_a_custom_http_backend_is_gated_and_put_back(hub_cache):
     """The hub's own offline flag doesn't apply to one."""
-    from huggingface_hub import configure_http_backend, get_session
+    from huggingface_hub import get_session, set_client_factory
     from huggingface_hub.errors import LocalEntryNotFoundError
     from huggingface_hub.utils import _http
 
-    original, own = _http._GLOBAL_BACKEND_FACTORY, requests.Session()
-    configure_http_backend(lambda: own)
+    original, made = _http._GLOBAL_CLIENT_FACTORY, []
+
+    def factory():
+        made.append(httpx2.Client())
+        return made[-1]
+
+    set_client_factory(factory)
     try:
         with download_gate(False):
             with pytest.raises(LocalEntryNotFoundError):
                 hub_file()
-        assert get_session() is own
+        assert made == []
+        assert get_session() is made[0]
     finally:
-        configure_http_backend(original)
+        set_client_factory(original)
 
 
 def test_the_gate_nests_and_refuses_the_other_kind():
