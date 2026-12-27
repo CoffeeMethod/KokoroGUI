@@ -27,7 +27,7 @@ LUXTTS = ("requirements-luxtts.txt",)
 LOCK, LUXTTS_LOCK = "requirements-lock.txt", "requirements-luxtts-lock.txt"
 
 # Versions that don't work, each with the reason beside the package in its requirements file.
-LIMITS = {"torch": "<2.16", "mcp": "<3"}
+LIMITS = {"torch": "<2.16", "mcp": "<3", "vosk": "<0.3.45"}
 LUXTTS_LIMITS = {"setuptools": "<81"}
 # From --find-links, which has no dates.
 UNDATED = ("piper-phonemize",)

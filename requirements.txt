@@ -27,7 +27,8 @@ torchaudio==2.11.1
 safetensors==0.8.0
 librosa==0.11.0 ; python_full_version < '3.12'
 librosa==1.0.1 ; python_full_version >= '3.12'
-vosk==0.3.45
+# Not 0.3.45: it has no macOS build, so pip on a Mac could install nothing.
+vosk==0.3.44
 # Whisper ASR (kokoro_gui/engine/asr.py); weights download on first use.
 faster-whisper==1.2.1
 # Spellcheck underline and the unknown-word kind in Find Words to Check; pure Python,
