@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,6 +18,7 @@ import pytest
 import httpx2
 
 from kokoro_gui.engine.runner import EngineRunner, ModelBase
+from kokoro_gui.engine.runtime import AsyncLoopThread
 from kokoro_gui.engines import registry
 from kokoro_gui.engines.base import BackendHooksMixin, EngineCapabilities, Synthesis, common_fields
 from kokoro_gui.headless import host as host_module
@@ -516,9 +518,17 @@ def test_gated_before_the_hub_and_transformers_are_imported():
     assert result.stdout.split()[-1] == "ok"
 
 
-def test_allowed_after_gated_and_gated_after_allowed(fake, make_host, expect_network, hub_cache):
+def test_allowed_after_gated_and_gated_after_allowed(fake, make_host, expect_network, hub_cache, monkeypatch):
     """The hub keeps its client, so a kept one would carry the gate, or its
-    absence, into the next load. These run on one pool thread."""
+    absence, into the next load. These run on one pool thread: the default
+    pool starts a second one when a load comes before the first is idle."""
+    real = AsyncLoopThread.__init__
+
+    def one_thread(self):
+        real(self)
+        self.loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+
+    monkeypatch.setattr(AsyncLoopThread, "__init__", one_thread)
     thread_ids = set()
 
     def load():

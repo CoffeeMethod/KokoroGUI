@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import io
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -31,6 +32,8 @@ from .player import MODES, Player, PlayerLock, check_mode, playback_reason, stop
 
 LOG_NAME = "player.log"
 MAX_CAST_FILE = 1 << 20
+# transformers imports this module of torch's, which logs a note on every Mac.
+_TORCH_REDIRECTS = "torch.distributed.elastic.multiprocessing.redirects"
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -369,8 +372,15 @@ def _run(session: _Session) -> None:
         command(session)
 
 
+def _not_the_mac_note(record: logging.LogRecord) -> bool:
+    """False for torch's "Redirects are currently not supported in MacOs". It
+    isn't about anything the app does, and stderr holds JSON lines."""
+    return "Redirects are currently not supported" not in record.getMessage()
+
+
 def main(argv: Optional[list] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    logging.getLogger(_TORCH_REDIRECTS).addFilter(_not_the_mac_note)
     with stdio.guard() as guard:
         session = None
         try:

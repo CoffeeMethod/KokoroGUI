@@ -2,6 +2,7 @@
 stdin and `--detach`. Also the script and settings files it reads."""
 import io
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -137,6 +138,15 @@ def test_making_a_folder_private_is_a_warning_event(fake, run, isolated_dirs):
     warnings = [e["message"] for e in events(err) if e["event"] == "warning"]
     assert code == 0 and "private to this user" not in out
     assert any(str(isolated_dirs.cache_dir) in m and "private to this user" in m for m in warnings)
+
+
+def test_torchs_note_on_a_mac_stays_off_stderr(run, caplog):
+    run("engines")
+    torch_log = logging.getLogger("torch.distributed.elastic.multiprocessing.redirects")
+    with caplog.at_level(logging.WARNING):
+        torch_log.warning("NOTE: Redirects are currently not supported in MacOs.")
+        torch_log.warning("Something else.")
+    assert [r.getMessage() for r in caplog.records if r.name == torch_log.name] == ["Something else."]
 
 
 def test_a_print_in_an_engine_does_not_reach_stdout(fake, capsysbinary):
