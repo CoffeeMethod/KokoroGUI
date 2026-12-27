@@ -1,0 +1,90 @@
+# Written by scripts/update_deps.py: the newest versions published before 2026-11-27.
+# Don't edit it by hand.
+absl-py==2.5.1
+anyio==4.16.0 ; sys_platform != 'emscripten'
+audioop-lts==0.2.2 ; python_full_version >= '3.13'
+audioread==3.1.0
+cffi==2.1.1
+click==8.5.1
+cn2an==0.5.24
+colorama==0.4.6 ; sys_platform == 'win32'
+cuda-bindings==13.5.0 ; python_full_version < '3.15' and sys_platform == 'linux'
+cuda-pathfinder==1.9.1 ; python_full_version < '3.15' and sys_platform == 'linux'
+cuda-toolkit==13.2.2 ; sys_platform == 'linux'
+cytoolz==1.2.0
+docstring-parser==0.18.0
+einops==0.8.2
+encodec==0.1.1
+filelock==4.3.1
+flatbuffers==25.12.19
+fsspec==2026.9.0
+grpcio==1.85.4
+h11==0.16.0 ; sys_platform != 'emscripten'
+hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+httpcore2==2.16.2 ; sys_platform != 'emscripten'
+httpx2==2.16.2
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
+huggingface-hub==2.5.0
+idna==3.20
+inflect==7.6.0
+intervaltree==3.2.1
+jaraco-functools==4.6.0
+jieba==0.42.1
+jinja2==3.1.6
+jsonargparse==4.53.0
+lhotse==1.33.0
+markdown==3.11.4
+markupsafe==3.0.4
+more-itertools==11.2.1
+mpmath==1.3.0
+networkx==3.6.1 ; python_full_version < '3.12'
+networkx==3.7 ; python_full_version >= '3.12'
+numpy==2.4.6 ; python_full_version < '3.12'
+numpy==2.5.5 ; python_full_version >= '3.12'
+nvidia-cublas==13.4.1.3 ; sys_platform == 'linux'
+nvidia-cuda-cccl==13.3.5.0.6 ; sys_platform == 'linux'
+nvidia-cuda-cupti==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-cuda-nvrtc==13.2.86 ; sys_platform == 'linux'
+nvidia-cuda-runtime==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-cudnn-cu13==9.26.0.51 ; sys_platform == 'linux'
+nvidia-cufft==12.2.0.57 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-cufile==1.17.1.22 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-cusolver==12.2.0.11 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-cusparse==12.7.10.12 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-cusparselt-cu13==0.8.1 ; sys_platform == 'linux'
+nvidia-nccl-cu13==2.30.7 ; sys_platform == 'linux'
+nvidia-nvjitlink==13.5.37 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-nvshmem-cu13==3.7.2 ; sys_platform == 'linux'
+nvidia-nvtx==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+onnxruntime==1.32.0
+packaging==26.4
+pillow==13.0.0
+proces==0.1.7
+protobuf==7.36.2
+pycparser==3.12 ; implementation_name != 'PyPy'
+pydub==0.25.1
+pypinyin==0.55.0
+pyyaml==6.0.4
+scipy==1.17.1 ; python_full_version < '3.12'
+scipy==1.18.1 ; python_full_version >= '3.12'
+setuptools==80.10.2
+sortedcontainers==2.4.0
+soundfile==0.14.0
+standard-aifc==3.13.0 ; python_full_version >= '3.13'
+standard-chunk==3.13.0 ; python_full_version >= '3.13'
+standard-sunau==3.13.0 ; python_full_version >= '3.13'
+sympy==1.14.0
+tabulate==0.10.0
+tensorboard==2.21.0
+tensorboard-data-server==0.7.2
+toolz==1.2.0
+torch==2.15.0
+torchaudio==2.11.1
+tqdm==4.70.1
+triton==3.9.0 ; python_full_version < '3.16' and sys_platform == 'linux'
+truststore==0.10.5 ; sys_platform != 'emscripten'
+typeguard==4.6.1
+typeshed-client==2.15.0
+typing-extensions==4.16.0
+vocos==0.1.0
+werkzeug==3.1.9

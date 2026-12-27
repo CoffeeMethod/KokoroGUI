@@ -27,6 +27,8 @@ KokoroGUI is a desktop app that reads files you give it. The parts worth a secon
   resolver sanitizes with `os.path.basename()`. A name that escapes its directory is a bug.
 - Text input: `.txt`, `.pdf` (`pypdf`) and `.epub` (`ebooklib` + BeautifulSoup) go through
   `kokoro_gui/engine/text_extraction.py`.
+- Every Python dependency, and what it installs in turn, is pinned in `requirements-lock.txt` to a version
+  that was at least 30 days old, so a hijacked release has time to be found first. LuxTTS has its own lock.
 - Models download from Hugging Face on first use, as data. The code that runs Audio8 is in this
   repository (`kokoro_gui/vendor/arktts/`, `kokoro_gui/engine/audio8_asr.py`), and nothing loads
   with `trust_remote_code`. The two Audio8 models come from a pinned commit.

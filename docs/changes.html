@@ -113,7 +113,7 @@
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17h.01"/></svg>
         <div>
           <p><strong>Before you open an existing project.</strong> A project whose first clip is a short line with no closing punctuation now has 1.2 s after it instead of the plain gap, so the rest of a non-hand-timed project starts about 0.85 s later. Set Gap after a heading to the Gap value in Settings &gt; Project for the old placement.</p>
-          <p>Run <code>pip install -r requirements.txt</code> again after updating. <code>pyloudnorm</code>, <code>mutagen</code> and <code>pyspellchecker</code> are new, and torch, transformers and <code>huggingface_hub</code> move to new versions. <code>run.bat</code> does it for you.</p>
+          <p>Run <code>pip install -r requirements.txt</code> again after updating. <code>pyloudnorm</code>, <code>mutagen</code> and <code>pyspellchecker</code> are new, and the other packages move to new versions. <code>run.bat</code> does it for you.</p>
         </div>
       </div>
 
@@ -205,8 +205,12 @@
             <p>Audio8's speech and transcription models used to load with <code>trust_remote_code=True</code>, which runs Python files from the model's Hugging Face page. The speech code is now a fork in this repository, <code>kokoro_gui/vendor/arktts</code>, and the transcription code is the app's own. Only model files are downloaded, from a pinned commit. Files you already have are used again, so nothing is downloaded a second time.</p>
           </li>
           <li>
-            <h4>transformers 5.27.1</h4>
-            <p>Up from 4.57.6, which has known security holes that 5.0 only partly fixed. Audio8 spoke gibberish on any transformers 5, because its position tables were left empty. The fork doesn't use transformers, so an update can't do that again. torch moves to 2.15.0; 2.16 dropped a function Kokoro's text processing needs.</p>
+            <h4>Every dependency is updated, and at least 30 days old</h4>
+            <p>All packages moved to the newest version that had been out for 30 days on 27 December 2026. A hijacked release is usually found within days, so the wait keeps it out. <code>requirements-lock.txt</code> also pins what those packages install in turn, and the usual <code>pip install -r requirements.txt</code> follows it. <code>python scripts/update_deps.py</code> does the next update the same way. pypdf goes from 6.16.1 to 7.2.0, which fixes 27 advisories about crafted PDF files, and an imported PDF keeps its line breaks in the first paragraph like everywhere else; the import rule "Join wrapped lines" joins them.</p>
+          </li>
+          <li>
+            <h4>transformers 5</h4>
+            <p>5.24.1, up from 4.57.6. Audio8 spoke gibberish on any transformers 5, because its position tables were left empty. The fork doesn't use transformers, so an update can't do that again. torch moves to 2.15.0; 2.16 dropped a function Kokoro's text processing needs.</p>
           </li>
           <li>
             <h4>Audio8 transcribes past 30 seconds</h4>

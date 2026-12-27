@@ -1,33 +1,36 @@
-beautifulsoup4==4.14.3
-EbookLib==0.20
+# Versions come from scripts/update_deps.py: the newest that are at least 30 days old. The lock pins what
+# these packages install in turn.
+-c requirements-lock.txt
+beautifulsoup4==4.15.0
+EbookLib==0.21
 kokoro==0.9.4
-# 2.4.6 is the last numpy for Python 3.11.
-numpy==2.4.6
-pypdf==6.16.1
-packaging
-scipy
+numpy==2.4.6 ; python_full_version < '3.12'
+numpy==2.5.5 ; python_full_version >= '3.12'
+pypdf==7.2.0
+packaging==26.4
+scipy==1.17.1 ; python_full_version < '3.12'
+scipy==1.18.1 ; python_full_version >= '3.12'
 # Integrated loudness (LUFS) for export normalize and Measure Loudness; imported lazily.
 pyloudnorm==0.2.0
 # File tags, cover art and ID3 chapter frames for exports; imported lazily.
 mutagen==1.48.1
-# 0.9.24 and 0.9.25 Linux wheels are built with -march=native and die with SIGILL
-# on AMD Zen 3 (GitHub's ubuntu runners): spotify/pedalboard#454. 0.9.23 imports there.
-pedalboard==0.9.23
+pedalboard==0.9.26
 soundfile==0.14.0
-sounddevice
+sounddevice==0.5.6
 # Not 2.16: it removed torch.jit.script, which Kokoro's G2P needs (curated-transformers, through misaki).
 torch==2.15.0
-PySide6==6.11.2
-transformers==5.27.1
+PySide6==6.12.0
+transformers==5.24.1
 # headless/host.py's download gate replaces this package's HTTP client; run tests/headless after a bump.
-huggingface_hub==2.8.0
+huggingface_hub==2.5.0
 torchaudio==2.11.1
 safetensors==0.8.0
-librosa==0.11.0
-vosk
+librosa==0.11.0 ; python_full_version < '3.12'
+librosa==1.0.1 ; python_full_version >= '3.12'
+vosk==0.3.45
 # Whisper ASR (kokoro_gui/engine/asr.py); weights download on first use.
 faster-whisper==1.2.1
 # Spellcheck underline and the unknown-word kind in Find Words to Check; pure Python,
 # about 7 MB of word lists. Imported lazily (kokoro_gui/daw/spell.py).
-pyspellchecker==0.9.0
-python-dotenv
+pyspellchecker==0.9.1
+python-dotenv==1.2.4

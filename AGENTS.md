@@ -34,6 +34,7 @@ python main.py
 pytest                         # full fast suite, mocked, no model or eSpeak needed (several minutes)
 pytest tests/test_caching.py   # one file
 ruff check .                   # the only lint step; there is no formatter
+python scripts/update_deps.py  # newest dependencies at least 30 days old; never edit a version or a lock by hand
 python scripts/i18n.py extract # after adding or changing any user-facing string
 ```
 
