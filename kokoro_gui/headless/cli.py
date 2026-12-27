@@ -12,6 +12,7 @@ prints its pid. The child holds the player's lock (grill PG29) and stops when
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -143,6 +144,15 @@ class _Session:
     def status(self, engine_id: str, message: str, is_error: bool) -> None:
         self.event(event="status", engine=engine_id, message=message, error=is_error)
 
+    def prepare_storage(self) -> None:
+        """`runtime.prepare_storage`, with what it prints (a folder it made
+        private, or one another user owns) sent as warnings."""
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            runtime.prepare_storage()
+        for line in printed.getvalue().splitlines():
+            self.event(event="warning", message=line.removeprefix("Warning: "))
+
     def result(self, data, lines) -> None:
         _write(self.guard.stdout, (json.dumps(data) if self.json else "\n".join(lines)) + "\n")
 
@@ -233,7 +243,7 @@ def _say(session: _Session) -> None:
         raise HeadlessError("bad_arguments", "stdout takes no bytes here")
     text = session.stdin() if args.text == "-" else args.text
     buffer = io.BytesIO() if to_stdout else None
-    runtime.prepare_storage()
+    session.prepare_storage()
     with session.host() as host:
         result = speak(text, host=host, engine=args.engine, voice=args.voice, speed=args.speed, pitch=args.pitch,
                        markdown=not args.plain, out=None if to_stdout else args.out,
@@ -252,7 +262,7 @@ def _render(session: _Session) -> None:
     args = session.args
     script = session.stdin() if args.script == "-" else read_script(args.script)
     cast = session.cast()
-    runtime.prepare_storage()
+    session.prepare_storage()
     with session.host() as host:
         result = render_script(script, host=host, engine=args.engine, cast=cast, out=args.out, update=args.update,
                                discard_session=args.discard_session, title=args.title, channels=args.channels,

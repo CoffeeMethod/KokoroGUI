@@ -130,6 +130,15 @@ def test_say_to_stdout_is_wav_bytes_and_nothing_else(fake, capsysbinary, tmp_pat
     assert all(json.loads(line) for line in err.splitlines()) and not (tmp_path / "audio_output").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="folders aren't made private on Windows")
+def test_making_a_folder_private_is_a_warning_event(fake, run, isolated_dirs):
+    os.chmod(isolated_dirs.cache_dir, 0o755)
+    code, out, err = run("say", "Hello.", "--engine", "fake")
+    warnings = [e["message"] for e in events(err) if e["event"] == "warning"]
+    assert code == 0 and "private to this user" not in out
+    assert any(str(isolated_dirs.cache_dir) in m and "private to this user" in m for m in warnings)
+
+
 def test_a_print_in_an_engine_does_not_reach_stdout(fake, capsysbinary):
     fake.speak = lambda text: print("noise")
     assert cli.main(["say", "Hello.", "--engine", "fake", "-o", "-", "--quiet"]) == 0

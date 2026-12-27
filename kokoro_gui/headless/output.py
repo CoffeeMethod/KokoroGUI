@@ -108,6 +108,15 @@ class Output:
                 os.replace(backup, path)
             except OSError:
                 log.warning("couldn't put %s back; it is at %s", path, backup)
+                continue
+            try:
+                # Still there when `path` was never replaced: both names are
+                # then one file, and POSIX rename() leaves such a pair alone.
+                os.remove(backup)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                log.warning("couldn't remove %s", backup)
         for directory in reversed(self._made):
             try:
                 os.rmdir(directory)

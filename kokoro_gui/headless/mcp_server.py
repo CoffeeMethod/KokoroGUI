@@ -351,9 +351,9 @@ def build_server(service: Service) -> MCPServer:
 
 
 def main() -> int:
-    runtime.prepare_storage()
     try:
         with stdio.guard():
+            runtime.prepare_storage()  # it can print
             service = Service()
         # Not under `stdio.guard`: the transport takes the real stdout, and
         # moves file descriptor 1 to stderr, before the lifespan guards it.

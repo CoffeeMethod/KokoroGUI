@@ -191,6 +191,11 @@
             <p><code>pip install -r requirements-mcp.txt</code> adds the MCP SDK (version 2), and an agent's client can then start <code>python -m kokoro_gui.headless.mcp_server</code>. Its tools are <code>list_engines</code>, <code>list_voices</code>, <code>speak</code>, <code>render_script</code>, <code>play</code>, <code>stop_playback</code> and <code>playback_status</code>. A model loads once per session, one call generates at a time, and <code>speak</code> plays while it generates unless told not to. Results hold paths and numbers, never audio. Every path a tool takes must be inside <code>audio_output/headless/</code> or the folder the server started in. Client configuration and the environment variables are on the <a class="link" href="cli.html#mcp">command line page</a>.</p>
           </li>
           <li>
+            <h4>Fixes on Linux and macOS</h4>
+            <p>KokoroGUI, its command line and its MCP server start on a Linux machine with no sound server. Ubuntu 26.04's PortAudio refuses to load there, and that stopped the app at startup. It now runs without playback.</p>
+            <p>When the app makes an older <code>cache/</code> or <code>custom_voices/</code> folder private, the command line reports it as a JSON warning on stderr, and the MCP server no longer writes it to stdout, where it broke the protocol. A <code>render --update</code> that fails no longer leaves a hidden <code>.bak</code> copy of the project beside it.</p>
+          </li>
+          <li>
             <h4>Existing projects</h4>
             <p>Nothing changes for a project you already have. The <code>.tbaw</code> format, the saved settings and the segment keys are the same, so no clip goes stale from this.</p>
           </li>

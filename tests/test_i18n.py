@@ -152,7 +152,9 @@ def test_tr_is_never_called_while_a_module_loads(tool):
     assert early == []
 
 
-def test_extract_refuses_an_f_string(tool, tmp_path):
+def test_extract_refuses_an_f_string(tool, tmp_path, monkeypatch):
+    # scan() names files relative to ROOT, and on Windows tmp_path can be on another drive.
+    monkeypatch.setattr(tool, "ROOT", str(tmp_path))
     path = os.path.join(str(tmp_path), "x.py")
     with open(path, "w", encoding="utf-8") as f:
         f.write('tr(f"Saved {name}")\n')
