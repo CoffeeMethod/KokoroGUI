@@ -26,27 +26,13 @@ def _write_pcm16_mono_wav(path, n_frames=1600, framerate=16000):
         wf.writeframes(b"\x00\x00" * n_frames)
 
 
-class _FakeInputs(dict):
-    def __init__(self):
-        super().__init__(input_ids=_FakeTensor())
-
-
-class _FakeTensor:
-    shape = (1, 7)
-
-
-class _FakeProcessor:
-    def apply_chat_template(self, conversation, **kwargs):
-        assert conversation[0]["content"][0]["type"] == "audio"
-        return _FakeInputs()
-
-    def decode(self, token_ids, skip_special_tokens=True):
-        return "  hello from the fake model  "
-
-
 class _FakeModel:
-    def generate(self, **kwargs):
-        return [[0] * 7 + [1, 2, 3]]  # prompt tokens + 3 "generated" tokens
+    def __init__(self):
+        self.calls = []
+
+    def transcribe(self, wav_path, max_new_tokens=128):
+        self.calls.append((wav_path, max_new_tokens))
+        return "hello from the fake model"
 
 
 @pytest.fixture(autouse=True)
@@ -55,27 +41,28 @@ def _reset_singleton(monkeypatch):
     # sure one test's fake model doesn't leak into another's assertions
     # about load behavior.
     monkeypatch.setattr(asr, "_model", None)
-    monkeypatch.setattr(asr, "_processor", None)
     monkeypatch.setattr(asr, "_vosk_models", {})
     monkeypatch.setattr(asr, "_whisper_models", {})
     monkeypatch.setattr(asr, "_whisper_cuda_failed", False)
 
 
-def test_transcribe_wav_returns_stripped_decoded_text(monkeypatch, tmp_path):
-    monkeypatch.setattr(asr, "_get_model", lambda: (_FakeModel(), _FakeProcessor()))
+def test_transcribe_wav_runs_the_audio8_model(monkeypatch, tmp_path):
+    model = _FakeModel()
+    monkeypatch.setattr(asr, "_get_model", lambda: model)
 
     wav_path = str(tmp_path / "ref.wav")
-    result = asr.transcribe_wav(wav_path, engine="audio8")
+    result = asr.transcribe_wav(wav_path, engine="audio8", max_new_tokens=64)
 
     assert result == "hello from the fake model"
+    assert model.calls == [(wav_path, 64)]
 
 
 def test_transcribe_wav_wraps_generation_errors(monkeypatch, tmp_path):
     class _BoomModel:
-        def generate(self, **kwargs):
+        def transcribe(self, *args, **kwargs):
             raise RuntimeError("out of memory")
 
-    monkeypatch.setattr(asr, "_get_model", lambda: (_BoomModel(), _FakeProcessor()))
+    monkeypatch.setattr(asr, "_get_model", lambda: _BoomModel())
 
     with pytest.raises(RuntimeError, match="Transcription failed"):
         asr.transcribe_wav(str(tmp_path / "ref.wav"), engine="audio8")
@@ -98,7 +85,7 @@ def test_get_model_raises_clear_error_without_transformers(monkeypatch):
 
 def test_importing_module_does_not_load_the_model():
     """Importing this module (which happens whenever the Voice Reference
-    dock is built) must not trigger `AutoModel.from_pretrained`/download -
+    dock is built) must not trigger a model load/download -
     only calling `transcribe_wav` (or `_get_model`) does. (`transformers`
     itself is already an indirect hard dependency via the `kokoro` package,
     so the meaningful guarantee here is "no model load", not "no
@@ -108,7 +95,7 @@ def test_importing_module_does_not_load_the_model():
     `test_the_module_imports_cold_for_the_cli`)."""
     code = (
         "import kokoro_engine, kokoro_gui.engine.asr as asr; "
-        "print(asr._model is None and asr._processor is None)"
+        "print(asr._model is None)"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              cwd=str(Path(__file__).resolve().parent.parent))

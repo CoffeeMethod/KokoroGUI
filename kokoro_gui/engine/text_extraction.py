@@ -9,6 +9,7 @@ import math
 import os
 import re
 import zipfile
+from contextlib import contextmanager
 from typing import Callable, NamedTuple, Optional
 
 from bs4 import BeautifulSoup
@@ -236,12 +237,30 @@ def find_character_fx_spans(text: str) -> list:
     return spans
 
 
+@contextmanager
+def _readable(message: str):
+    """A parser's own error (a KeyError, a zip error) becomes `message`. The
+    limits, a cancel and a failed disk read pass through."""
+    try:
+        yield
+    except (ExtractionLimitError, ExtractionCancelled, OSError, MemoryError):
+        raise
+    except Exception as e:
+        raise ValueError(message) from e
+
+
+def _read_epub(fpath: str):
+    """`epub.read_epub` behind the zip limits."""
+    with _readable(tr("This file isn't a readable EPUB.")):
+        _check_epub(fpath)
+        return epub.read_epub(fpath, options={'ignore_ncx': True})
+
+
 def _epub_sections(fpath: str, should_stop: Optional[Callable[[], bool]] = None) -> list:
     """One `(title, text)` per EPUB spine document with text, in reading
     order; the title is the document's first `<h1>`/`<h2>`, else
     "Chapter N"."""
-    _check_epub(fpath)
-    book = epub.read_epub(fpath, options={'ignore_ncx': True})
+    book = _read_epub(fpath)
     documents = [item for item in book.get_items() if item.get_type() == ebooklib.ITEM_DOCUMENT]
     spine = [entry[0] if isinstance(entry, (tuple, list)) else entry for entry in (getattr(book, "spine", None) or [])]
     if spine:
@@ -269,18 +288,19 @@ def _pdf_pages(fpath: str, should_stop: Optional[Callable[[], bool]] = None) -> 
     """`(reader, [page text, ...])` under the page and text limits;
     `should_stop` is asked after each page."""
     _check_file_size(fpath)
-    reader = pypdf.PdfReader(fpath)
-    count = len(reader.pages)
-    if count > MAX_PDF_PAGES:
-        raise ExtractionLimitError(tr("The PDF has {count:,} pages, over the {max_pdf_pages:,} page limit.",
-                                      count=count, max_pdf_pages=MAX_PDF_PAGES))
-    pages, chars = [], 0
-    for page in reader.pages:
-        text = page.extract_text() or ""
-        chars += len(text)
-        _check_chars(chars)
-        pages.append(text)
-        _check_stop(should_stop)
+    with _readable(tr("This file isn't a readable PDF. It may be damaged or password-protected.")):
+        reader = pypdf.PdfReader(fpath)
+        count = len(reader.pages)
+        if count > MAX_PDF_PAGES:
+            raise ExtractionLimitError(tr("The PDF has {count:,} pages, over the {max_pdf_pages:,} page limit.",
+                                          count=count, max_pdf_pages=MAX_PDF_PAGES))
+        pages, chars = [], 0
+        for page in reader.pages:
+            text = page.extract_text() or ""
+            chars += len(text)
+            _check_chars(chars)
+            pages.append(text)
+            _check_stop(should_stop)
     return reader, pages
 
 
@@ -334,21 +354,42 @@ def extract_sections(fpath: str, should_stop: Optional[Callable[[], bool]] = Non
     return [(os.path.splitext(os.path.basename(fpath))[0], text)] if text else []
 
 
-def _read_text_file(fpath: str) -> str:
-    """A plain-text file under the size and character limits."""
+def _read_text_file(fpath: str, utf8_only: bool = False) -> str:
+    """A plain-text file under the size and character limits. UTF-8 (a BOM is
+    dropped), UTF-16 when it starts with a UTF-16 BOM, else cp1252 (what
+    Windows calls ANSI). A binary file raises `ValueError`. With `utf8_only`
+    anything but UTF-8 raises `UnicodeDecodeError`."""
     _check_file_size(fpath)
-    with open(fpath, "r", encoding="utf-8") as f:
-        text = f.read(MAX_TEXT_CHARS + 1)
+    # No encoding here needs more than 4 bytes a character, so a file with
+    # more bytes than this is over the character limit and isn't read whole.
+    cap = MAX_TEXT_CHARS * 4 + 4
+    with open(fpath, "rb") as f:
+        data = f.read(cap + 1)
+    if len(data) > cap:
+        _check_chars(MAX_TEXT_CHARS + 1)
+    if utf8_only:
+        text = data.decode("utf-8-sig")
+    elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = data.decode("utf-16", errors="replace")
+    elif b"\0" in data:
+        raise ValueError(tr("This file isn't a text file."))
+    else:
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # cp1252 leaves five bytes undefined; they read as U+FFFD.
+            text = data.decode("cp1252", errors="replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     _check_chars(len(text))
     return text
 
 
-def extract_text_from_file(fpath, should_stop: Optional[Callable[[], bool]] = None):
+def extract_text_from_file(fpath, should_stop: Optional[Callable[[], bool]] = None, utf8_only: bool = False):
     """The text of a .txt, .pdf or .epub file. A module function: it never
     needed an engine (the GUI calls it without one). A file over the
     module's limits raises `ExtractionLimitError`; `should_stop`, when
     given, is asked between pages and spine documents and True raises
-    `ExtractionCancelled`."""
+    `ExtractionCancelled`. `utf8_only` holds a text file to UTF-8."""
     if not os.path.exists(fpath):
         raise FileNotFoundError(tr("File does not exist."))
 
@@ -359,8 +400,7 @@ def extract_text_from_file(fpath, should_stop: Optional[Callable[[], bool]] = No
         return "".join(page + "\n\n" for page in pages if page)
 
     if lower_path.endswith(".epub"):
-        _check_epub(fpath)
-        book = epub.read_epub(fpath, options={'ignore_ncx': True})
+        book = _read_epub(fpath)
         parts, chars = [], 0
         for item in book.get_items():
             if item.get_type() == ebooklib.ITEM_DOCUMENT:
@@ -373,7 +413,7 @@ def extract_text_from_file(fpath, should_stop: Optional[Callable[[], bool]] = No
         return "".join(parts)
 
     # Assume text based
-    return _read_text_file(fpath)
+    return _read_text_file(fpath, utf8_only)
 
 
 class TextExtractionMixin:

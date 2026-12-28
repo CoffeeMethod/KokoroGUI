@@ -33,6 +33,11 @@ python main.py
 Python 3.11 or newer. eSpeak NG is only needed to actually synthesize with Kokoro; the fast test
 suite runs without it.
 
+To update the dependencies, run `python scripts/update_deps.py` (it needs [uv](https://docs.astral.sh/uv/)) instead of
+editing versions. It takes the newest ones that are at least 30 days old and rewrites the requirements files and the
+lock files, which pin everything those packages install. Then run the full suite and, because it fakes the engines,
+the real ones: `pytest -m integration tests/integration -s`.
+
 ## Reporting a bug
 
 `python main.py` writes a log to `cache/logs/kokorogui.log` (Help > Open Log Folder opens it).

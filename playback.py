@@ -5,8 +5,11 @@ module, so preview/JIT playback works on Windows, macOS, and Linux.
 
 On Linux, `sounddevice` needs the system PortAudio shared library
 (`libportaudio2` / `portaudio19-dev`) installed. If it's missing, importing
-`sounddevice` raises OSError - we catch that and degrade to a no-op instead
-of crashing import of kokoro_engine/gui on machines without it.
+`sounddevice` raises OSError. If it's there but can't start, the import
+raises `sounddevice.PortAudioError`: Ubuntu 26.04's build does that on a
+machine with no PulseAudio server, such as a container or a CI runner. Either
+way playback becomes a no-op (`AVAILABLE` is False) instead of crashing the
+import of kokoro_engine/gui.
 
 `stream_blocksize(rate)` is the `blocksize` every stream asks for: the
 output streams here and in the arrangement transport
@@ -24,14 +27,15 @@ import sys
 
 import soundfile as sf
 
+logger = logging.getLogger(__name__)
+
 try:
     import sounddevice as sd
     AVAILABLE = True
-except OSError:
+except Exception as e:  # noqa: BLE001 - PortAudioError can't be imported from a module that failed to import
+    logger.info("No audio playback: %s", e)
     sd = None
     AVAILABLE = False
-
-logger = logging.getLogger(__name__)
 
 BLOCKSIZE_ENV = "KOKOROGUI_BLOCKSIZE"
 # The fixed block covers at least this much audio: 1024 frames at 24000 Hz,
@@ -88,6 +92,15 @@ def play(path: str, blocking: bool = False) -> None:
     sd.play(data, samplerate, blocksize=stream_blocksize(samplerate))
     if blocking:
         sd.wait()
+
+
+def duration_s(path: str) -> float:
+    """Length of an audio file in seconds, 0.0 if it can't be read. `play`
+    gives no end signal, so a "playing" label is cleared after this long."""
+    try:
+        return float(sf.info(path).duration)
+    except Exception:  # noqa: BLE001 - only a label depends on it
+        return 0.0
 
 
 def play_range(path: str, start_s: float, end_s: float) -> None:

@@ -65,14 +65,14 @@ from kokoro_gui.daw.mixplan import clip_mixes
 from kokoro_gui.daw.imported import segment_plays
 from kokoro_gui.daw import exports_log, spell
 from kokoro_gui.daw.auto_split import (
-    plan_auto_split_clips, plan_pause_gaps, plan_tag_fx, plan_tag_option_warnings, plan_tag_overrides,
+    auto_split_commands, has_unspoken_text, plan_auto_split_clips, plan_tag_option_warnings,
 )
 from kokoro_gui.daw.beds import playable_segments
 from kokoro_gui.daw.mixdown import duck_db_setting
 from kokoro_gui.daw.reference import SOURCE_TRACK_KEY, reference_slices, source_track_settings
 from kokoro_gui.daw import split_join
 from kokoro_gui.daw.undo import (
-    AssignCharacterCommand, ImportBedCommand, ImportCuesCommand, ImportRecordingCommand, JoinClipsCommand,
+    ImportBedCommand, ImportCuesCommand, ImportRecordingCommand, JoinClipsCommand,
     SetFieldCommand, SplitClipCommand,
 )
 from kokoro_gui import i18n, logging_setup
@@ -370,6 +370,9 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         self.proof_dock: ProofDock | None = None
         self.mixing_dock: MixingDock | None = None
         self._preview_path: str | None = None
+        self._preview_status_timer = QTimer(self)  # clears "Playing preview..." when the sound ends
+        self._preview_status_timer.setSingleShot(True)
+        self._preview_status_timer.timeout.connect(self._clear_preview_status)
         self._spell_cache: dict = {}  # (language, extra words) -> daw.spell.Dictionary or None
         self.voice_clone_dock: VoiceCloneDock | None = None
         self.timeline_dock: TimelineDock | None = None
@@ -1310,7 +1313,9 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         action = QAction(text, self)
         if shortcut is not None:
             action.setShortcut(QKeySequence(shortcut) if isinstance(shortcut, str) else shortcut)
-        action.triggered.connect(slot)
+        # `triggered` carries `checked`; without this a slot with an optional
+        # first parameter (`new_project(then=None)`) receives False.
+        action.triggered.connect(lambda _checked=False: slot())
         return action
 
     @staticmethod
@@ -4243,17 +4248,31 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         if success:
             self.set_status(tr("Playing preview..."), "success")
             playback.play(payload)
-            QTimer.singleShot(3000, self, lambda: self.set_status(tr("Ready")))
+            self._preview_status_timer.start(int(playback.duration_s(payload) * 1000))
         else:
             self.set_status(payload, "error")
+
+    def _clear_preview_status(self) -> None:
+        # Another status may have replaced ours since; leave that one.
+        if self.transport_dock is not None and self.transport_dock.status_text() == tr("Playing preview..."):
+            self.set_status(tr("Ready"))
 
     # --- start/cancel ------------------------------
 
     def on_generate_clicked(self) -> None:
         """The Transport dock's Generate button. A document with no clips
         yet falls back to whole-document `start_conversion()`; a document
-        with clips dispatches the dirty-scoped batch path."""
+        with clips dispatches the dirty-scoped batch path. A subproject
+        whose text no clip speaks is auto-split first (grill PG35), since
+        whole-document audio never lands in it."""
         level = self.level
+        if level.parent_id is not None and has_unspoken_text(level.document):
+            if self.generate_blocked():
+                QMessageBox.warning(self, tr("Busy"), tr("Finish or cancel the current job before generating."))
+                return
+            if not self.speak_unspoken_text(level):
+                self.set_status(self.take_split_notes(), "warning")
+                return
         if not level.document.clips:
             if self.is_generating():
                 # The whole-document path doesn't queue.
@@ -4274,6 +4293,9 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         if any(not clip.is_nested for clip in dirty):
             self.timeline_dock.generate_dirty_clips_requested(level)
         self.generate_stale_subprojects(level)
+        if not self.queue_active:
+            # Nothing started, so no run will report the auto-split.
+            self.take_split_notes()
 
     def selected_clip_ids(self, project=None) -> set:
         """The ids of the clips the user has selected in `project` (the
@@ -4369,7 +4391,8 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         `[Speaker:FX]:`-tagged span (and, with "Split by paragraph" on,
         each span's paragraphs) into clips, then batch-generates them. A
         tag's FX name becomes the clip's `overrides["fx_preset"]` when that
-        preset exists (grill TE12). While a generate runs the new clips join
+        preset exists (grill TE12). Clips whose text hasn't changed since they
+        were made stay as they are (grill PG36). While a generate runs the new clips join
         its queue."""
         if self.generate_blocked():
             QMessageBox.warning(self, tr("Busy"), tr("Finish or cancel the current job before auto-splitting."))
@@ -4386,34 +4409,28 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
                 tr("No character found for: {names}. Those blocks were skipped.", names=names),
             )
 
-        if not triples:
+        if not triples and all(clip.has_placeholder for clip in self.document.clips):
             QMessageBox.information(self, tr("Nothing to split"), tr("No taggable text found to auto-split."))
             return
 
-        gaps = plan_pause_gaps(self.document, triples)
-        tag_fx = plan_tag_fx(self.document, triples)
-        tag_options = plan_tag_overrides(self.document, triples)
         option_warnings = plan_tag_option_warnings(self.document)
-        known_fx = set(list_fx_preset_names(self.project_dir))
-        missing_fx = sorted({name for name in tag_fx.values() if name not in known_fx})
+        commands, missing_fx = auto_split_commands(self.document, triples,
+                                                   set(list_fx_preset_names(self.project_dir)))
         if missing_fx:
             QMessageBox.warning(
                 self, tr("Unknown FX"),
                 tr("No FX found for: {names}. Those clips use their character's FX.", names=', '.join(missing_fx)),
             )
-        for start, end, character_id in triples:
-            fields = {"gap_before_s": gaps[start]} if start in gaps else None
-            overrides = {"fx_preset": tag_fx[start]} if tag_fx.get(start) in known_fx else {}
-            overrides.update(tag_options.get(start, {}))
-            overrides = overrides or None
-            self.document.undo_stack.push(AssignCharacterCommand(start, end, character_id, clip_fields=fields,
-                                                                 clip_overrides=overrides))
+        for command in commands:
+            self.document.undo_stack.push(command)
 
         self.editor.rehighlight()
         self.schedule_save()
         self.refresh_timeline()
         if option_warnings:
             self.set_status(" ".join(option_warnings), "warning")
+        elif not self.document.dirty_clips():
+            self.set_status(tr("All clips are already generated."))
 
         self.timeline_dock.generate_dirty_clips_requested()
 

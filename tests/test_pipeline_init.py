@@ -18,6 +18,8 @@ rejects gets one retry against Kokoro's own safe default instead of
 surfacing a raw third-party AssertionError.
 """
 import asyncio
+import threading
+from types import SimpleNamespace
 
 import kokoro_engine
 
@@ -25,7 +27,7 @@ import kokoro_engine
 def test_falls_back_to_safe_default_when_lang_code_is_invalid(engine, monkeypatch):
     calls = []
 
-    def fake_kpipeline(lang_code="a"):
+    def fake_kpipeline(lang_code="a", **_kwargs):
         calls.append(lang_code)
         if lang_code != "a":
             raise AssertionError((lang_code, {"a": "American English"}))
@@ -47,7 +49,7 @@ def test_does_not_retry_when_the_safe_default_itself_fails(engine, monkeypatch):
     value."""
     calls = []
 
-    def fake_kpipeline(lang_code="a"):
+    def fake_kpipeline(lang_code="a", **_kwargs):
         calls.append(lang_code)
         raise RuntimeError("no network")
 
@@ -62,7 +64,7 @@ def test_does_not_retry_when_the_safe_default_itself_fails(engine, monkeypatch):
 def test_valid_lang_code_succeeds_without_a_retry(engine, monkeypatch):
     calls = []
 
-    def fake_kpipeline(lang_code="a"):
+    def fake_kpipeline(lang_code="a", **_kwargs):
         calls.append(lang_code)
         return object()
 
@@ -87,5 +89,26 @@ def test_ensure_ready_loads_on_the_engines_worker(engine, monkeypatch):
 
     assert backend.ensure_ready("b", device="cpu").result(timeout=10) is True
 
-    assert calls == [("b", {"device": "cpu"})]
+    assert calls == [("b", {"repo_id": "hexgrad/Kokoro-82M", "device": "cpu"})]
     assert backend.is_ready() is True
+
+
+def test_every_pipeline_names_its_repo(monkeypatch):
+    """Without `repo_id`, `KPipeline` prints "WARNING: Defaulting repo_id to ..." on every load, which the
+    command line's stderr can't have."""
+    asked = []
+
+    def pipeline(lang_code="a", **kwargs):
+        asked.append(kwargs.get("repo_id"))
+        if lang_code == "English":
+            raise AssertionError(lang_code)
+        return SimpleNamespace(lang_code=lang_code, g2p=lambda text: "")
+
+    monkeypatch.setattr(kokoro_engine, "KPipeline", pipeline)
+    monkeypatch.setattr(kokoro_engine, "PIPELINE_DEVICE", None)
+    monkeypatch.setattr(kokoro_engine, "thread_local", threading.local())
+    monkeypatch.setattr(kokoro_engine, "_G2P_PIPELINES", {})
+    kokoro_engine.KokoroModel().load("English", None)
+    kokoro_engine.get_thread_pipeline("a")
+    kokoro_engine.explain_text("Hello.", "a")
+    assert asked == ["hexgrad/Kokoro-82M"] * 4

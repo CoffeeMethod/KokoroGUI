@@ -159,3 +159,68 @@ def test_a_book_under_every_limit_still_reads(tmp_path, monkeypatch):
     path.write_text("Hello there.", encoding="utf-8")
     assert extract_text_from_file(str(path), should_stop=lambda: False) == "Hello there."
     assert extract_sections(str(path)) == [("plain", "Hello there.")]
+
+
+# -- encodings and unreadable files -------------------------------------------
+
+
+@pytest.mark.parametrize("data", [
+    "“Café” — déjà\r\nvu".encode("cp1252"),
+    "“Café” — déjà\r\nvu".encode("utf-8"),
+    "“Café” — déjà\r\nvu".encode("utf-8-sig"),
+    "“Café” — déjà\r\nvu".encode("utf-16"),
+])
+def test_a_text_file_is_read_in_the_encodings_windows_writes(tmp_path, data):
+    path = tmp_path / "book.txt"
+    path.write_bytes(data)
+    assert extract_text_from_file(str(path)) == "“Café” — déjà\nvu"
+
+
+def test_bytes_cp1252_leaves_undefined_do_not_raise(tmp_path):
+    path = tmp_path / "book.txt"
+    path.write_bytes(b"a\x81\x9db")
+    assert extract_text_from_file(str(path)) == "a��b"
+
+
+def test_a_binary_text_file_is_refused_in_plain_words(tmp_path):
+    path = tmp_path / "picture.txt"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    with pytest.raises(ValueError, match="isn't a text file"):
+        extract_text_from_file(str(path))
+
+
+def test_a_text_file_with_too_many_bytes_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(text_extraction, "MAX_TEXT_CHARS", 10)
+    path = tmp_path / "long.txt"
+    path.write_bytes(b"x" * 1000)
+    with pytest.raises(ExtractionLimitError):
+        extract_text_from_file(str(path))
+
+
+def _zip_that_is_not_an_epub(path):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("hello.txt", "hi")
+
+
+@pytest.mark.parametrize("func", [extract_text_from_file, extract_sections])
+@pytest.mark.parametrize("make", [_zip_that_is_not_an_epub, lambda p: p.write_bytes(b"not a zip")])
+def test_a_junk_epub_says_it_is_not_an_epub(tmp_path, func, make):
+    path = tmp_path / "junk.epub"
+    make(path)
+    with pytest.raises(ValueError, match="isn't a readable EPUB"):
+        func(str(path))
+
+
+@pytest.mark.parametrize("func", [extract_text_from_file, extract_sections])
+def test_a_junk_pdf_says_it_is_not_a_pdf(tmp_path, func):
+    path = tmp_path / "junk.pdf"
+    path.write_bytes(b"not a pdf")
+    with pytest.raises(ValueError, match="isn't a readable PDF"):
+        func(str(path))
+
+
+def test_a_caller_can_hold_a_text_file_to_utf8(tmp_path):
+    path = tmp_path / "script.txt"
+    path.write_bytes("Café".encode("cp1252"))
+    with pytest.raises(UnicodeDecodeError):
+        extract_text_from_file(str(path), utf8_only=True)

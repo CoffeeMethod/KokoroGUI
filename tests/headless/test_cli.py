@@ -2,18 +2,20 @@
 stdin and `--detach`. Also the script and settings files it reads."""
 import io
 import json
+import logging
 import os
 import subprocess
 import sys
 import threading
 import time
+import warnings
 
 import numpy as np
 import pytest
 import soundfile as sf
 
 from kokoro_gui.engine import text_extraction
-from kokoro_gui.headless import cli, stdio
+from kokoro_gui.headless import cli, paths, stdio, ticket as tickets
 from kokoro_gui.headless.errors import HeadlessError
 from kokoro_gui.headless.inputs import default_engine, load_settings, read_script
 from kokoro_gui.headless.player import PLAYBACK_ENV, PlayerLock, player_running
@@ -56,6 +58,18 @@ def stdin(monkeypatch):
 
 def events(err):
     return [json.loads(line) for line in err.splitlines()]
+
+
+def plain_lines(err):
+    """The lines that aren't JSON. All of them, so one run on a platform
+    shows everything its libraries print."""
+    found = []
+    for line in err.splitlines():
+        try:
+            json.loads(line)
+        except ValueError:
+            found.append(line)
+    return found
 
 
 # -- listings -------------------------------------------------------------------------
@@ -128,6 +142,42 @@ def test_say_to_stdout_is_wav_bytes_and_nothing_else(fake, capsysbinary, tmp_pat
     assert out[:4] == b"RIFF" and (len(samples), rate) == (4800, 24000)
     assert len(out) == 44 + 2 * 4800
     assert all(json.loads(line) for line in err.splitlines()) and not (tmp_path / "audio_output").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="folders aren't made private on Windows")
+def test_making_a_folder_private_is_a_warning_event(fake, run, isolated_dirs):
+    os.chmod(isolated_dirs.cache_dir, 0o755)
+    code, out, err = run("say", "Hello.", "--engine", "fake")
+    warnings = [e["message"] for e in events(err) if e["event"] == "warning"]
+    assert code == 0 and "private to this user" not in out
+    assert any(str(isolated_dirs.cache_dir) in m and "private to this user" in m for m in warnings)
+
+
+def test_a_python_warning_is_a_warning_event(fake, run):
+    before = warnings.showwarning
+    fake.speak = lambda text: warnings.warn("No GPU.", UserWarning, stacklevel=1)
+    _code, _out, err = run("say", "Hello.", "--engine", "fake")
+    assert {"event": "warning", "message": "UserWarning: No GPU."} in events(err)
+    assert run("say", "Hello.", "--engine", "fake", "--quiet")[2] == ""
+    assert warnings.showwarning is before
+
+
+def test_a_hugging_face_warning_is_a_warning_event(fake, run):
+    hub = logging.getLogger("huggingface_hub.utils._http")
+    fake.speak = lambda text: hub.warning("Warning: You are sending unauthenticated requests.")
+    _code, _out, err = run("say", "Hello.", "--engine", "fake")
+    assert {"event": "warning", "message": "You are sending unauthenticated requests."} in events(err)
+    assert run("say", "Hello.", "--engine", "fake", "--quiet")[2] == ""
+    assert not hub.filters
+
+
+def test_torchs_note_on_a_mac_stays_off_stderr(run, caplog):
+    run("engines")
+    torch_log = logging.getLogger("torch.distributed.elastic.multiprocessing.redirects")
+    with caplog.at_level(logging.WARNING):
+        torch_log.warning("NOTE: Redirects are currently not supported in MacOs.")
+        torch_log.warning("Something else.")
+    assert [r.getMessage() for r in caplog.records if r.name == torch_log.name] == ["Something else."]
 
 
 def test_a_print_in_an_engine_does_not_reach_stdout(fake, capsysbinary):
@@ -502,6 +552,63 @@ def test_a_detached_command_holds_the_lock_and_stops_when_asked(fake, run, headl
     assert not player_running()
 
 
+class Child:
+    """What `Popen` returns. `argv` and `env` are what it was started with."""
+
+    def __init__(self, argv, env=None, **_kwargs):
+        self.argv, self.env, self.pid = argv, env, 4321
+
+
+@pytest.fixture
+def children(monkeypatch):
+    started = []
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: started.append(Child(*a, **k)) or started[-1])
+    return started
+
+
+def test_stop_works_from_the_moment_detach_returns(tone, run, children, monkeypatch):
+    assert run("play", tone, "--detach") == (0, "4321\n", "")
+    assert run("stop", "--json")[1] == '{"stopped": true}\n'
+    monkeypatch.setenv(tickets.TICKET_ENV, children[0].env[tickets.TICKET_ENV])
+    assert tickets.claim_from_env() is False  # the child ends here
+    assert tickets.TICKET_ENV not in os.environ and run("stop", "--json")[1] == '{"stopped": false}\n'
+
+
+def test_a_detached_interrupt_stops_the_others_and_not_a_later_one(tone, run, children):
+    run("play", tone, "--detach")
+    run("play", tone, "--detach", "--interrupt")
+    run("play", tone, "--detach")
+    first, second, third = (tickets.Ticket(c.env[tickets.TICKET_ENV]) for c in children)
+    assert [first.claim(), second.claim(), third.claim()] == [False, True, True]
+    tickets.mine = second
+    try:
+        assert run("play", tone, "--detached", "--interrupt")[:2] == (0, "played\n")
+    finally:
+        tickets.mine = None
+    assert not third.stop_requested()
+    third.release()
+
+
+def test_a_child_that_cannot_start_leaves_no_ticket(tone, run, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise OSError("no process")
+
+    monkeypatch.setattr(cli.subprocess, "Popen", fail)
+    with pytest.raises(OSError):
+        run("play", tone, "--detach")
+    assert os.listdir(paths.renders_root()) == ["player.log"]
+
+
+def test_a_stop_while_the_model_loads_ends_the_child_without_sound(fake, run, headless_env):
+    def load():
+        assert tickets.stop_all(paths.renders_root(), 5) is True
+
+    fake.load = load
+    code, out, _err = run("say", "Hello.", "--engine", "fake", "--play", "after", "--detached", "--json")
+    assert code == 130 and json.loads(out)["error"] == "interrupted"
+    assert headless_env.play.call_count == 0 and os.listdir(paths.renders_root()) == ["player.lock"]
+
+
 # -- a real process ----------------------------------------------------------------------------------------------
 
 
@@ -516,7 +623,7 @@ def test_a_process_reads_stdin_and_writes_only_the_result(tmp_path):
                           input="Hello there.".encode(), capture_output=True, cwd=tmp_path, env=environment(), timeout=180)
     assert done.returncode == 0, done.stderr
     assert done.stdout[:4] == b"RIFF" and len(sf.read(io.BytesIO(done.stdout))[0]) > 2400
-    assert all(json.loads(line) for line in done.stderr.decode().splitlines())
+    assert plain_lines(done.stderr.decode()) == []
 
 
 def test_a_detached_process_outlives_its_parent(tmp_path):
@@ -534,8 +641,23 @@ def test_a_detached_process_outlives_its_parent(tmp_path):
         time.sleep(0.1)
     while not log.read_bytes().strip() and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert json.loads(log.read_text())["reason"] == "disabled"
+    assert plain_lines(log.read_text()) == [] and json.loads(log.read_text())["reason"] == "disabled"
     assert files_under(tmp_path / "out") == ["Book.tbaw", "Book.wav"]
+
+
+def test_stop_right_after_a_real_detach(tmp_path):
+    sf.write(tmp_path / "t.wav", np.zeros(24000), 24000)
+    done = subprocess.run([sys.executable, "-m", "kokoro_gui.headless", "play", "t.wav", "--detach"], capture_output=True,
+                          cwd=tmp_path, env=environment(), timeout=120)
+    assert done.returncode == 0, done.stderr
+    root = tmp_path / "audio_output" / "headless"
+    assert tickets.stop_all(str(root), 5) is True
+    deadline = time.monotonic() + 120
+    while [n for n in os.listdir(root) if n.startswith("player-")] and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert set(os.listdir(root)) <= {"player.lock", "player.log"}
+    # Nothing when it was stopped before it began, else this error. Never "not played: disabled".
+    assert (root / "player.log").read_text().strip() in ("", "interrupted: stopped before it played anything")
 
 
 def test_a_waiting_child_has_already_read_its_text(tmp_path):

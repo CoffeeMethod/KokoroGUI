@@ -7,22 +7,26 @@ with `--quiet`. An error is a line on stderr, or with `--json` the object
 
 `--detach` runs the same command in a child process that outlives this one and
 prints its pid. The child holds the player's lock (grill PG29) and stops when
-`stop` asks. What it would have printed goes to `audio_output/headless/player.log`.
+`stop` asks, also while it is still starting (`ticket.py`). What it would have
+printed goes to `audio_output/headless/player.log`.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
+import logging
 import os
 import subprocess
 import sys
 import threading
+import warnings
 from typing import Optional
 
 from kokoro_gui.engine import runtime
 
-from . import listing, paths, stdio
+from . import listing, paths, stdio, ticket as tickets
 from .errors import EXIT_INTERRUPTED, EXIT_OK, HeadlessError
 from .host import Host
 from .inputs import default_engine, load_settings, read_script
@@ -30,6 +34,9 @@ from .player import MODES, Player, PlayerLock, check_mode, playback_reason, stop
 
 LOG_NAME = "player.log"
 MAX_CAST_FILE = 1 << 20
+# transformers imports this module of torch's, which logs a note on every Mac.
+_HUB_HTTP = "huggingface_hub.utils._http"
+_TORCH_REDIRECTS = "torch.distributed.elastic.multiprocessing.redirects"
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -109,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--start", type=float)
     play.add_argument("--end", type=float)
 
-    commands.add_parser("stop", parents=[common], help="stop the detached player")
+    commands.add_parser("stop", parents=[common], help="stop the detached players")
     return parser
 
 
@@ -142,6 +149,25 @@ class _Session:
 
     def status(self, engine_id: str, message: str, is_error: bool) -> None:
         self.event(event="status", engine=engine_id, message=message, error=is_error)
+
+    def python_warning(self, message, category, _filename, _lineno, _file=None, _line=None) -> None:
+        """Stands in for `warnings.showwarning`, which writes plain text."""
+        self.event(event="warning", message=f"{category.__name__}: {message}")
+
+    def hub_warning(self, record: logging.LogRecord) -> bool:
+        """A filter for the Hugging Face client's logger, which writes plain
+        text to stderr: its record goes out as an event instead."""
+        self.event(event="warning", message=record.getMessage().removeprefix("Warning: "))
+        return False
+
+    def prepare_storage(self) -> None:
+        """`runtime.prepare_storage`, with what it prints (a folder it made
+        private, or one another user owns) sent as warnings."""
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            runtime.prepare_storage()
+        for line in printed.getvalue().splitlines():
+            self.event(event="warning", message=line.removeprefix("Warning: "))
 
     def result(self, data, lines) -> None:
         _write(self.guard.stdout, (json.dumps(data) if self.json else "\n".join(lines)) + "\n")
@@ -233,7 +259,7 @@ def _say(session: _Session) -> None:
         raise HeadlessError("bad_arguments", "stdout takes no bytes here")
     text = session.stdin() if args.text == "-" else args.text
     buffer = io.BytesIO() if to_stdout else None
-    runtime.prepare_storage()
+    session.prepare_storage()
     with session.host() as host:
         result = speak(text, host=host, engine=args.engine, voice=args.voice, speed=args.speed, pitch=args.pitch,
                        markdown=not args.plain, out=None if to_stdout else args.out,
@@ -252,7 +278,7 @@ def _render(session: _Session) -> None:
     args = session.args
     script = session.stdin() if args.script == "-" else read_script(args.script)
     cast = session.cast()
-    runtime.prepare_storage()
+    session.prepare_storage()
     with session.host() as host:
         result = render_script(script, host=host, engine=args.engine, cast=cast, out=args.out, update=args.update,
                                discard_session=args.discard_session, title=args.title, channels=args.channels,
@@ -279,12 +305,12 @@ def _play(session: _Session) -> None:
         player = Player()
         try:
             item = player.enqueue(args.file, start, end)
-            finished = player.wait(cancel=session.cancel)
+            player.wait(cancel=session.cancel)
         finally:
             player.close()
         if item.error is not None:
             raise HeadlessError("generation_failed", f"playback failed: {item.error}")
-        played, reason = item.played, None if finished else "interrupted"
+        played, reason = item.played, None if item.played else "interrupted"
     session.result({"played": played, "reason": reason}, ["played" if played else f"not played: {reason}"])
 
 
@@ -314,8 +340,20 @@ def _detach(session: _Session) -> None:
         raise HeadlessError("bad_arguments", "--detach can't be used with -o -")
     text = session.stdin() if _takes_stdin(args) else None
     root = paths.renders_root()
-    os.makedirs(root, exist_ok=True)
-    env = dict(os.environ)
+    if args.interrupt:
+        stop_detached()  # here, so the child can't stop one that was started after it
+    tickets.sweep(root)
+    ticket = tickets.Ticket.create(root)
+    try:
+        child = _start_child(session, root, ticket, text)
+    except BaseException:
+        ticket.release()
+        raise
+    session.result({"pid": child.pid}, [str(child.pid)])
+
+
+def _start_child(session: _Session, root: str, ticket: tickets.Ticket, text: Optional[str]) -> subprocess.Popen:
+    env = {**os.environ, tickets.TICKET_ENV: ticket.path}
     env["PYTHONPATH"] = os.pathsep.join(p for p in (_ROOT, env.get("PYTHONPATH")) if p)
     flags = {"start_new_session": True}
     if sys.platform == "win32":
@@ -331,7 +369,7 @@ def _detach(session: _Session) -> None:
         except OSError as e:
             raise HeadlessError("generation_failed", f"the detached process ended: {e}") from e
     child.returncode = 0  # it outlives this process; nothing waits for it
-    session.result({"pid": child.pid}, [str(child.pid)])
+    return child
 
 
 def _child_argv(argv: list) -> list:
@@ -354,18 +392,30 @@ def _run(session: _Session) -> None:
         return
     if _takes_stdin(args):
         session.stdin()  # the parent waits until it is read, and the lock can take a while
-    with PlayerLock().acquire(interrupt=args.interrupt) as lock:
+    ticket = tickets.mine  # None when no parent made one
+    with PlayerLock(ticket=ticket).acquire(interrupt=args.interrupt and ticket is None) as lock:
         session.cancel = lock.stop_requested
         command(session)
 
 
+def _not_the_mac_note(record: logging.LogRecord) -> bool:
+    """False for torch's "Redirects are currently not supported in MacOs". It
+    isn't about anything the app does, and stderr holds JSON lines."""
+    return "Redirects are currently not supported" not in record.getMessage()
+
+
 def main(argv: Optional[list] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    logging.getLogger(_TORCH_REDIRECTS).addFilter(_not_the_mac_note)
+    show_warning = warnings.showwarning
+    hub_log = logging.getLogger(_HUB_HTTP)
     with stdio.guard() as guard:
         session = None
         try:
             args = build_parser().parse_args(argv)
             session = _Session(args, guard, argv)
+            warnings.showwarning = session.python_warning
+            hub_log.addFilter(session.hub_warning)
             _run(session)
             return EXIT_OK
         except HeadlessError as e:
@@ -377,6 +427,10 @@ def main(argv: Optional[list] = None) -> int:
             return int(e.code or 0)
         except BrokenPipeError:
             return EXIT_INTERRUPTED
+        finally:
+            warnings.showwarning = show_warning
+            if session is not None:
+                hub_log.removeFilter(session.hub_warning)
 
 
 def _report(error: HeadlessError, guard, as_json: bool) -> int:

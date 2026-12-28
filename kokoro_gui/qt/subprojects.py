@@ -30,10 +30,20 @@ from PySide6.QtWidgets import QMessageBox
 
 from kokoro_gui.daw import library as character_library
 from kokoro_gui.daw import templates as template_store
+from kokoro_gui.daw.auto_split import (
+    auto_split_commands, has_unspoken_text, plan_auto_split_clips, plan_tag_option_warnings, unassigned_text,
+)
 from kokoro_gui.engine.presets import filter_fx_preset_values
 from kokoro_gui.i18n import tr
 from kokoro_gui.qt import project as project_io
+from kokoro_gui.qt.fx_presets import list_fx_preset_names
 from kokoro_gui.qt.open_projects import OpenProject
+
+# `_closed_child_states`: the closed child has text and no clip to speak it
+# (`has_unspoken_text`). `nested_state` answers "stale" for it.
+UNSPOKEN = "unspoken"
+# How many subproject titles a status line names.
+MAX_NOTED_TITLES = 3
 
 
 class ParentStore:
@@ -343,14 +353,17 @@ class SubprojectsMixin:
 
     def child_state(self, child) -> str:
         """"ok" when the child has no stale clip and its mixdown was
-        rendered from its document as it is now; else "stale". Cached until
-        the next edit (`schedule_save` drops every child's cache)."""
+        rendered from its document as it is now; else "stale". Text that no
+        clip speaks is stale whatever the mixdown says: older builds
+        rendered it as silence. Cached until the next edit
+        (`schedule_save` drops every child's cache)."""
         if child.state_cache is None:
             info = project_io.read_mixdown_info(child.project_dir)
             if child.digest is None:
                 child.digest = project_io.project_digest(child.document, child.project_settings, child.project_dir)
             fresh = info is not None and info.get("digest") == child.digest
-            child.state_cache = "ok" if fresh and not child.document.dirty_clips() else "stale"
+            child.state_cache = "ok" if (fresh and not child.document.dirty_clips()
+                                         and not has_unspoken_text(child.document)) else "stale"
         return child.state_cache
 
     def nested_state(self, clip, project=None) -> str:
@@ -364,8 +377,13 @@ class SubprojectsMixin:
             return self.child_state(child)
         if self.is_child_missing(clip):
             return "missing"
-        # A closed child's dir can't change until it's opened or rendered,
-        # so its answer is kept (dropped by `open_child` and teardown).
+        state = self._closed_child_state(clip, project)
+        return "stale" if state == UNSPOKEN else state
+
+    def _closed_child_state(self, clip, project=None) -> str:
+        """`nested_state` of a child that isn't open, or `UNSPOKEN`. A closed
+        child's dir can't change until it's opened or rendered, so its
+        answer is kept (dropped by `open_child` and teardown)."""
         child_id = self.child_id_of(clip)
         cached = self._closed_child_states.get(child_id)
         if cached is not None:
@@ -374,46 +392,166 @@ class SubprojectsMixin:
         project_dir = self._closed_child_dir(parent, clip)
         info = project_io.read_mixdown_info(project_dir)
         session = project_io.read_session(project_dir) if project_dir else None
-        state = "ok" if (info and session and not session.get("dirty")
-                         and info.get("digest") == session.get("saved_digest")) else "stale"
+        if info and self._dir_is_unspoken(project_dir):
+            state = UNSPOKEN
+        else:
+            state = "ok" if (info and session and not session.get("dirty")
+                             and info.get("digest") == session.get("saved_digest")) else "stale"
         self._closed_child_states[child_id] = state
         return state
+
+    @staticmethod
+    def _dir_is_unspoken(project_dir) -> bool:
+        """`has_unspoken_text` of the document in a closed child's dir. A
+        document with a generated clip is told by its bytes alone, so only
+        one without any is parsed: a quote inside a JSON string is escaped,
+        so text can't look like the field."""
+        try:
+            with open(os.path.join(project_dir, project_io.DOCUMENT), "rb") as f:
+                if b'"source": "generated"' in f.read():
+                    return False
+            return has_unspoken_text(project_io.load_project_dir(project_dir).document)
+        except (OSError, ValueError, KeyError, TypeError, project_io.ProjectError):
+            return False
+
+    def is_child_unspoken(self, clip, project=None) -> bool:
+        """The subproject has text and no clip that speaks it. A closed one
+        is only looked into when it has a mixdown."""
+        child = self.child_project(clip)
+        if child is not None:
+            return has_unspoken_text(child.document)
+        return not self.is_child_missing(clip) and self._closed_child_state(clip, project) == UNSPOKEN
 
     def invalidate_child_states(self) -> None:
         for child in self.children.values():
             child.state_cache = None
 
+    def _nested_mixdown_info(self, clip, project=None):
+        """The child's `mixdown.json`, or None. A child whose text nobody
+        speaks has none to use: what is there is an older build's silence,
+        or the audio of clips that were undone."""
+        if self.is_child_unspoken(clip, project):
+            return None
+        child = self.child_project(clip)
+        if child is not None:
+            project_dir = child.project_dir
+        else:
+            project_dir = self._closed_child_dir(project or self.project_for(clip), clip)
+        return project_io.read_mixdown_info(project_dir)
+
     def nested_audio_path(self, clip, project=None):
         """The child's mixdown file for a nested clip (the last one rendered,
         current or not, the way a stale clip still plays its old audio), or
         None."""
-        child = self.child_project(clip)
-        if child is not None:
-            project_dir = child.project_dir
-        else:
-            project_dir = self._closed_child_dir(project or self.project_for(clip), clip)
-        info = project_io.read_mixdown_info(project_dir)
+        info = self._nested_mixdown_info(clip, project)
         return info["file"] if info else None
 
     def nested_duration_s(self, clip, project=None):
-        child = self.child_project(clip)
-        if child is not None:
-            project_dir = child.project_dir
-        else:
-            project_dir = self._closed_child_dir(project or self.project_for(clip), clip)
-        info = project_io.read_mixdown_info(project_dir)
+        info = self._nested_mixdown_info(clip, project)
         return info["duration_s"] if info else None
 
     def nested_estimate_s(self, clip):
         """An unrendered subproject's estimated length: its open document's
         arrangement, so the block is sized by its content rather than its
-        title. None for any other clip, or a child that isn't open."""
+        title, plus the reading time of its text when no clip speaks it yet.
+        None for any other clip, or a child that isn't open."""
         if clip is None or not clip.is_nested:
             return None
         child = self.child_project(clip)
         if child is None:
             return None
-        return self.build_arrangement(child).total_duration_s
+        total = self.build_arrangement(child).total_duration_s if child.document.clips else 0.0
+        if has_unspoken_text(child.document):
+            total += self._unspoken_estimate_s(child)
+        return total
+
+    def _unspoken_estimate_s(self, child) -> float:
+        """How long the text no clip speaks takes at the pace of the
+        character Generate would give it to."""
+        from kokoro_gui.daw.arrangement import estimate_duration_s, recorded_chars_per_second
+
+        narrator = self.narrator_for(child)
+        try:
+            speed = float(((narrator.preset_data if narrator else None) or {}).get("speed") or 1.0)
+        except (TypeError, ValueError):
+            speed = 1.0
+        rate = recorded_chars_per_second(self.backend_for_character(narrator).id)
+        return estimate_duration_s(unassigned_text(child.document), speed, rate)
+
+    # -- text nobody speaks (grill PG35) ------------------------------------------
+
+    def narrator_for(self, child):
+        """The character that speaks `child`'s untagged text: the book's
+        first one as the child has it (by id, then library link, then name),
+        else the child's own first, or None when it has none."""
+        document = child.document
+        book = self._root_of_tree(child).document.characters
+        if book:
+            first = book[0]
+            found = document.get_character(first.id)
+            if found is None and first.library_id:
+                found = next((c for c in document.characters if c.library_id == first.library_id), None)
+            if found is None:
+                found = document.get_character_by_name(first.name)
+            if found is not None:
+                return found
+        return document.characters[0] if document.characters else None
+
+    def speak_unspoken_text(self, child) -> bool:
+        """Auto-splits a subproject whose text no clip speaks, as one undo
+        step: tagged text to its speakers, the rest to `narrator_for`.
+        Returns False, with nothing changed, when no character can take any
+        of it. Opens no dialog, since the queue runs this; what went
+        wrong waits in `take_split_notes`."""
+        from kokoro_gui.daw.undo import CompositeCommand, RelaneCommand
+
+        document = child.document
+        narrator = self.narrator_for(child)
+        triples, unmatched = plan_auto_split_clips(
+            document, split_by_paragraph=bool(self.settings.get("auto_split_by_paragraph", False)),
+            fallback_character_id=narrator.id if narrator is not None else None)
+        commands, missing_fx = auto_split_commands(document, triples, set(list_fx_preset_names(child.project_dir)))
+        notes = self._split_notes
+        notes["unmatched"].update(unmatched)
+        if not commands:
+            if child.title() not in notes["titles"]:
+                notes["titles"].append(child.title())
+            return False
+        notes["missing_fx"].update(missing_fx)
+        notes["options"].extend(w for w in plan_tag_option_warnings(document) if w not in notes["options"])
+        if document.track_layout()["mode"] == "unified":
+            # The undo stack only follows a lone command with a relane.
+            commands.append(RelaneCommand())
+        document.undo_stack.push(CompositeCommand(commands))
+        # An older build's silence must not play, or give the block its
+        # length, while the new clips generate.
+        project_io.remove_mixdown(child.project_dir)
+        for project in self.chain_of(child):
+            project.state_cache = None
+        self._autosave_one(child)
+        if child is self.focus and self.editor is not None:
+            self.editor.rehighlight()
+        self.schedule_save()
+        self.refresh_timeline()
+        return True
+
+    def take_split_notes(self) -> str:
+        """What `speak_unspoken_text` couldn't do since the last call, as one
+        status line, or ""."""
+        notes, self._split_notes = self._split_notes, new_split_notes()
+        parts = []
+        if notes["titles"]:
+            titles = ", ".join(notes["titles"][:MAX_NOTED_TITLES])
+            if len(notes["titles"]) > MAX_NOTED_TITLES:
+                titles += ", ..."
+            parts.append(tr("No character can speak the text in: {titles}. It stays stale.", titles=titles))
+        if notes["unmatched"]:
+            parts.append(tr("No character found for: {names}. Those blocks were skipped.",
+                            names=", ".join(sorted(notes["unmatched"]))))
+        if notes["missing_fx"]:
+            parts.append(tr("No FX found for: {names}. Those clips use their character's FX.",
+                            names=", ".join(sorted(notes["missing_fx"]))))
+        return " ".join([*parts, *notes["options"]])
 
     def nested_post_config(self, clip, project=None) -> dict:
         """What the parent applies over a child's mixdown: nothing but FX
@@ -441,13 +579,17 @@ class SubprojectsMixin:
     def render_subproject(self, child, then=None) -> bool:
         """Renders `child`'s mixdown on the worker (the same `mixdown()`
         Export runs, its own subprojects as their mixdowns). Refused while
-        the child has stale clips. `then(ok)` runs on the GUI thread."""
+        the child has stale clips, or text no clip speaks (it would be
+        silence). `then(ok)` runs on the GUI thread."""
         from kokoro_gui.daw.mixdown import mixdown
 
         if child is None or child.parent_id is None:
             return False
         if [c for c in child.document.dirty_clips() if not c.is_nested]:
             self.set_status(tr("{title} has clips to generate first.", title=child.title()), "warning")
+            return False
+        if has_unspoken_text(child.document):
+            self.set_status(tr("{title} has text to generate first.", title=child.title()), "warning")
             return False
         self._autosave_one(child)
         digest = child.digest
@@ -482,7 +624,7 @@ class SubprojectsMixin:
             self.set_status(tr("Exported {title}.", title=child.title()), "success")
             parent = self.parent_of(child)
             if parent is not None and parent.parent_id is not None:
-                parent.state_cache = None
+                self._outdate_mixdown(parent)
             if self.editor is not None:
                 self.editor.rehighlight()
             self.refresh_timeline()
@@ -492,9 +634,26 @@ class SubprojectsMixin:
         self._run_project_io(_work, _done)
         return True
 
+    @staticmethod
+    def _outdate_mixdown(project) -> None:
+        """A subproject inside `project` was rendered, so `project`'s own
+        mixdown holds the old audio of it (or silence). Its document didn't
+        change, so the digest it was rendered from is blanked: it keeps
+        playing and reads as stale until it is rendered again."""
+        info = project_io.read_mixdown_info(project.project_dir)
+        if info is not None and info.get("digest"):
+            try:
+                project_io.write_mixdown_info(project.project_dir, info["file"], "", info["duration_s"],
+                                              info.get("sample_rate") or 0)
+            except OSError:
+                pass
+            project.mixdown_digest = None
+        project.state_cache = None
+
     def generate_subproject(self, clip, then=None) -> None:
-        """A stale nested clip's play button: queues the child (open it,
-        generate its stale clips, then render its mixdown: NP2). `then(ok)`
+        """A stale nested clip's play button: queues the child (open it, give
+        text nobody speaks to a character, generate its stale clips, then
+        render its mixdown: NP2, PG35). `then(ok)`
         runs on the GUI thread when that item ends."""
         self.enqueue_subproject(clip, then=then)
 
@@ -1410,6 +1569,13 @@ class SubprojectsMixin:
         self._missing_children.clear()
         self._closed_child_states.clear()
         self.focus = self.level = self.root
+
+
+def new_split_notes() -> dict:
+    """What `take_split_notes` reports: subprojects nobody could speak,
+    speaker names no character has, FX names no preset has, and problems in
+    a tag's options."""
+    return {"titles": [], "unmatched": set(), "missing_fx": set(), "options": []}
 
 
 def _copy_imported_audio(document, project_dir: str, parent_dir: str | None) -> None:

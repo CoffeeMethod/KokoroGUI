@@ -75,10 +75,11 @@ class OutlineDock(QDockWidget):
     def _started(self, clip):
         """Whether a subproject has any generated clip, for "not started"
         against "in progress". None when the child isn't open: the dock
-        never opens children to find out."""
+        never opens children to find out. A closed one known to have text
+        and no clips hasn't started."""
         child = self.app.child_project(clip)
         if child is None:
-            return None
+            return False if self.app.is_child_unspoken(clip, self.app.level) else None
         # A subproject inside it counts as started; its own state isn't asked.
         return any(c.is_nested or any(s.audio_path for s in c.segments) for c in child.document.clips)
 

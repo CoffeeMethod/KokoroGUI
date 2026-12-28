@@ -38,6 +38,8 @@ The [docs site](https://coffeemethod.github.io/KokoroGUI/) walks through each wo
 -   Loudness normalizing, delivery presets, stems, transcripts, tags and M4B export
 -   A [command line and MCP server](docs/cli.html), and LuxTTS as an optional engine
 -   Find and replace, several clips selected at once, guide takes, filler word removal and 0.5x to 2x playback
+-   Audio8 runs on code kept in this repository, and every dependency is pinned to a version at least 30 days old
+-   Fixes: imported chapters no longer render as silence, a second Auto-split keeps your clips' settings, Whisper runs on Python 3.12 and later, File > New no longer crashes
 -   A tooltip on every control, and the window in Spanish, French, Portuguese, Japanese, Chinese or Hindi (Options > Language)
 
 The [changes page](docs/changes.html) lists everything, with what each update does to existing projects.
@@ -80,7 +82,7 @@ issues through the repository's Security tab, not Issues ([SECURITY.md](SECURITY
 ## Built with
 
 [Kokoro](https://github.com/hexgrad/kokoro),
-[Audio8-TTS](https://huggingface.co/Audio8/Audio8-TTS-Preview-0.6b),
+[Audio8-TTS](https://huggingface.co/Edge0/Audio8-TTS-Preview-0.6b),
 [Pedalboard](https://github.com/spotify/pedalboard),
 [PySide6](https://doc.qt.io/qtforpython/), PyTorch, SoundFile and sounddevice, PyPDF and
 EbookLib.

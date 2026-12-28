@@ -22,6 +22,7 @@ Projects save as one `.tbaw` file.
 | `kokoro_gui/headless/` | The command line and the MCP server over `core/` |
 | `kokoro_gui/engine/` | The shared synthesis runner and its mixins |
 | `kokoro_gui/engines/` | Backend adapters (Kokoro, Audio8, LuxTTS, Dummy), the registry and voice stores |
+| `kokoro_gui/vendor/` | Third-party code kept as a fork, such as the Audio8 TTS model. Each has a README with its source and changes |
 | `kokoro_engine.py`, `playback.py` | Kokoro's model, and the preview playback boundary |
 | `docs/` | The GitHub Pages site |
 
@@ -33,6 +34,7 @@ python main.py
 pytest                         # full fast suite, mocked, no model or eSpeak needed (several minutes)
 pytest tests/test_caching.py   # one file
 ruff check .                   # the only lint step; there is no formatter
+python scripts/update_deps.py  # newest dependencies at least 30 days old; never edit a version or a lock by hand
 python scripts/i18n.py extract # after adding or changing any user-facing string
 ```
 

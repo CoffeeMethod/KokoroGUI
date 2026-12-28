@@ -10,7 +10,8 @@ import torch
 
 from kokoro_gui.engine.caching import segment_key
 from kokoro_gui.engine.runner import EngineRunner
-from kokoro_gui.engines import luxtts
+from kokoro_gui.engines import luxtts, registry
+from kokoro_gui.engines.missing import MissingBackend
 from kokoro_gui.engines.voice_store import ReferenceStore
 
 
@@ -220,3 +221,66 @@ def test_project_transcript_wins_over_global(lux, tmp_path):
     (refs / "Voice.txt").write_text("Project words.", encoding="utf-8")
     assert model.cache_key_extra({"voice": "Voice", "project_dir": str(tmp_path / "project")})[
         "ref_transcript"] == "Project words."
+
+
+@pytest.fixture
+def without(monkeypatch):
+    """LuxTTS registered as at startup, with one of its packages missing."""
+    import importlib.util
+
+    find_spec = importlib.util.find_spec
+
+    def register(package):
+        monkeypatch.setattr(importlib.util, "find_spec",
+                            lambda name, *a: None if name == package else find_spec("json"))
+        registry.unregister_engine("luxtts")
+        luxtts.register()
+
+    registry.list_engines()  # the built-ins are loaded, so nothing registers it behind the test
+    yield register
+    registry.register_engine("luxtts", luxtts.LuxTTSBackendAdapter,
+                             display_name=luxtts.LuxTTSBackendAdapter.display_name)
+
+
+@pytest.mark.parametrize("package", ["linacodec", "zipvoice"])
+def test_without_its_packages_it_is_named_but_not_offered(without, package):
+    without(package)
+    assert "luxtts" not in registry.list_engines() and "luxtts" in registry.list_all_engines()
+    assert registry.unavailable_reason("luxtts") == f"{package} is missing, see requirements-luxtts.txt"
+    assert registry.get_display_name("luxtts") == "LuxTTS (voice cloning)"
+
+
+def test_with_its_packages_it_is_registered(without):
+    without(None)
+    assert "luxtts" in registry.list_engines() and registry.unavailable_reason("luxtts") is None
+
+
+def test_a_project_that_uses_it_without_the_packages_gets_the_missing_backend(without, isolated_dirs):
+    from kokoro_gui.core.engines import EngineSet
+
+    without("zipvoice")
+    engines = EngineSet("kokoro")
+    assert engines.get("luxtts") is None
+    backend = engines.missing("luxtts")
+    assert isinstance(backend, MissingBackend) and backend.message == "LuxTTS (voice cloning) isn't installed"
+
+
+def test_an_engine_with_its_own_loader_works_without_the_packages(without, lux):
+    model, _fake, _loader, wav = lux
+    without("zipvoice")
+    assert len(model.synthesize("Hello.", wav, 1.0, "en", {}).audio) == 4800
+
+
+def test_the_command_line_says_it_is_not_installed(without, isolated_dirs, monkeypatch, tmp_path, capsys):
+    import json
+
+    from kokoro_gui.headless import cli
+
+    monkeypatch.chdir(tmp_path)
+    without("zipvoice")
+    assert cli.main(["say", "Hello.", "--engine", "luxtts", "--json"]) == 3
+    out = capsys.readouterr().out
+    assert json.loads(out)["error"] == "engine_not_installed" and "requirements-luxtts.txt" in out
+    assert cli.main(["engines", "--json"]) == 0
+    listed = {e["id"]: e for e in json.loads(capsys.readouterr().out)["engines"]}
+    assert listed["luxtts"]["installed"] is False and listed["luxtts"]["reason"]

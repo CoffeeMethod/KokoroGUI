@@ -47,6 +47,9 @@ thread_local = threading.local()
 # KPipeline lands on the same device. None means "let kokoro pick".
 PIPELINE_DEVICE = None
 
+# What `KPipeline` picks by itself. Without it, it prints a warning on every load.
+REPO_ID = "hexgrad/Kokoro-82M"
+
 
 def _pipeline_kwargs():
     return {"device": PIPELINE_DEVICE} if PIPELINE_DEVICE else {}
@@ -57,7 +60,7 @@ def get_thread_pipeline(lang_code="a"):
     current = getattr(thread_local, "pipeline", None)
     if current is None or getattr(current, "lang_code", None) != lang_code:
         try:
-            thread_local.pipeline = KPipeline(lang_code=lang_code, **_pipeline_kwargs())
+            thread_local.pipeline = KPipeline(lang_code=lang_code, repo_id=REPO_ID, **_pipeline_kwargs())
         except Exception as e:
             print(f"Error init pipeline in thread {threading.get_ident()}: {e}")
             return None
@@ -78,7 +81,7 @@ def explain_text(text, lang_code="a"):
     with _G2P_LOCK:
         pipeline = _G2P_PIPELINES.get(lang_code)
         if pipeline is None:
-            pipeline = _G2P_PIPELINES[lang_code] = KPipeline(lang_code=lang_code, model=False)
+            pipeline = _G2P_PIPELINES[lang_code] = KPipeline(lang_code=lang_code, repo_id=REPO_ID, model=False)
         result = pipeline.g2p(text)
     if isinstance(result, tuple):
         _phonemes, tokens = result
@@ -110,11 +113,11 @@ class KokoroModel(ModelBase):
             PIPELINE_DEVICE = None if device == "auto" else device
         lang_code = lang_code or "a"
         try:
-            pipeline = KPipeline(lang_code=lang_code, **_pipeline_kwargs())
+            pipeline = KPipeline(lang_code=lang_code, repo_id=REPO_ID, **_pipeline_kwargs())
         except Exception:
             if lang_code == "a":
                 raise
-            pipeline = KPipeline(lang_code="a", **_pipeline_kwargs())
+            pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, **_pipeline_kwargs())
             lang_code = "a"
         self.loaded_lang = lang_code
         return pipeline

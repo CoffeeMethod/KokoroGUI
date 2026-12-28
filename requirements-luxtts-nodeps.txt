@@ -1,0 +1,3 @@
+# Install with --no-deps, after requirements-luxtts.txt (which says why).
+# The LuxTTS fork of Zipvoice, not PyPI's Zipvoice.
+zipvoice @ git+https://github.com/ysharma3501/LuxTTS.git@28ae6a61151684fffc9d1a7aa15eafa02286fe0b

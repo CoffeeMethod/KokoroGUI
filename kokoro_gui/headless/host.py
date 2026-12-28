@@ -19,17 +19,14 @@ The gate. Downloads are off unless `allow_download=True` or
 `KOKOROGUI_ALLOW_DOWNLOAD=1`. `HF_HUB_OFFLINE=1` alone does nothing once
 huggingface_hub is imported, and the Kokoro adapter imports it before any load:
 huggingface_hub copies the variable into `constants.HF_HUB_OFFLINE` at import
-and keeps one HTTP session per thread, and transformers copies that constant
-into `utils.hub._is_offline_mode` at its own import. So while the gate is shut:
+and keeps one HTTP client for the process. So while the gate is shut:
 
-- huggingface_hub's HTTP backend is one whose sessions refuse every request.
+- huggingface_hub's HTTP client is one that refuses every request.
   This is what stops Kokoro, LuxTTS and any other `hf_hub_download` or
   `snapshot_download`; a file in the cache is still found, since the hub falls
   back to the cache when a request raises `OfflineModeIsEnabled`.
-- `constants.HF_HUB_OFFLINE` and transformers' `_is_offline_mode` are set.
-  Without transformers' flag a cached tokenizer with over 100,000 tokens
-  (Audio8's) fails: it asks the hub for the model's tags and doesn't catch the
-  refusal.
+- `constants.HF_HUB_OFFLINE` is set, which is also what transformers' own
+  `is_offline_mode()` reads.
 - `spacy.cli.download`, which Kokoro's English G2P calls when
   `en_core_web_sm` isn't installed, refuses. It would run pip.
 - `HF_HUB_OFFLINE` is in the environment, for child processes.
@@ -116,22 +113,20 @@ def _refused(url: str) -> None:
         misses.files.append(filename)
 
 
-def _refusing_session():
-    """A `requests` session for huggingface_hub that sends nothing. It raises
-    what the hub's own offline adapter raises, which the hub takes as "look in
-    the cache"."""
-    import requests
+def _refusing_client():
+    """An HTTP client for huggingface_hub that sends nothing. It raises what
+    the hub's own offline check raises, which the hub takes as "look in the
+    cache"."""
+    import httpx2
     from huggingface_hub.errors import OfflineModeIsEnabled
 
-    class RefusingAdapter(requests.adapters.HTTPAdapter):
-        def send(self, request, *args, **kwargs):
-            _refused(request.url)
+    class RefusingTransport(httpx2.BaseTransport):
+        def handle_request(self, request):
+            _refused(str(request.url))
             raise OfflineModeIsEnabled(f"Cannot reach {request.url}: downloads are off.")
 
-    session = requests.Session()
-    session.mount("http://", RefusingAdapter())
-    session.mount("https://", RefusingAdapter())
-    return session
+    # `trust_env` off: a proxy variable would add a transport of its own.
+    return httpx2.Client(transport=RefusingTransport(), trust_env=False)
 
 
 def _refuse_spacy(model, *args, **kwargs):
@@ -167,7 +162,6 @@ class _Gate:
         self._holders = 0
         self._undo: list = []
         self._patched: set = set()
-        self._baseline = False
 
     def acquire(self, allow: bool, stopped: Optional[Callable[[], bool]] = None) -> None:
         held = _HELD.get()
@@ -209,30 +203,27 @@ class _Gate:
         """Runs for every holder: a module imported since the last one needs
         its own patch."""
         if not self._undo:
-            self._baseline = False
             # Before the variable is set, so the constant's value is the user's.
             try:
                 from huggingface_hub import constants
                 from huggingface_hub.utils import _http
             except ImportError:
                 constants = _http = None
-            # Undone in reverse, so the backend goes back (which also drops the
-            # refusing sessions) after the constant.
-            if _http is not None and hasattr(_http, "configure_http_backend"):
-                old_factory = _http._GLOBAL_BACKEND_FACTORY
-                _http.configure_http_backend(_refusing_session)
-                self._undo.append(lambda: _http.configure_http_backend(old_factory))
+            # Undone in reverse, so the client goes back (which also drops the
+            # refusing one) after the constant. No `hasattr` check: a hub
+            # without this hook must fail here, not download.
+            if _http is not None:
+                old_factory = _http._GLOBAL_CLIENT_FACTORY
+                _http.set_client_factory(_refusing_client)
+                self._undo.append(lambda: _http.set_client_factory(old_factory))
             old_env = os.environ.get(OFFLINE_ENV)
             os.environ[OFFLINE_ENV] = "1"
             self._undo.append(lambda: self._restore_env(old_env))
             if constants is not None:
-                self._baseline = constants.HF_HUB_OFFLINE
                 self._set(constants, "HF_HUB_OFFLINE", True)
         hub = sys.modules.get("transformers.utils.hub")
-        if hub is not None and hasattr(hub, "_is_offline_mode"):
-            self._set(hub, "_is_offline_mode", True)
-            if hasattr(hub, "hf_hub_download"):
-                self._set(hub, "hf_hub_download", _noting_misses(hub.hf_hub_download))
+        if hub is not None and hasattr(hub, "hf_hub_download"):
+            self._set(hub, "hf_hub_download", _noting_misses(hub.hf_hub_download))
         spacy_cli = sys.modules.get("spacy.cli")
         if spacy_cli is not None and callable(getattr(spacy_cli, "download", None)):
             self._set(spacy_cli, "download", _refuse_spacy)
@@ -245,10 +236,6 @@ class _Gate:
             os.environ[OFFLINE_ENV] = old
 
     def _open(self) -> None:
-        hub = sys.modules.get("transformers.utils.hub")
-        if hub is not None and (id(hub), "_is_offline_mode") not in self._patched and hasattr(hub, "_is_offline_mode"):
-            # Imported while the gate was shut, so it copied our value.
-            hub._is_offline_mode = self._baseline
         while self._undo:
             self._undo.pop()()
         self._patched.clear()

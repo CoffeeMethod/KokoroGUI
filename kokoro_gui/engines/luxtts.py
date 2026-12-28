@@ -7,6 +7,7 @@ written into a project or loaded from untrusted files.
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import math
 import os
 import threading
@@ -19,12 +20,16 @@ from kokoro_gui.engine.runner import EngineRunner, ModelBase
 from kokoro_gui.engines.base import (
     BackendHooksMixin, ConfigField, ConfigFieldType, EngineCapabilities, Synthesis, common_fields,
 )
-from kokoro_gui.engines.registry import register_engine
+from kokoro_gui.engines.registry import mark_unavailable, register_engine
 from kokoro_gui.engines.voice_store import ReferenceStore
 from kokoro_gui.i18n import N_, tr
 
 MODEL_ID = "YatharthS/LuxTTS"
 UPSTREAM_REVISION = "28ae6a61151684fffc9d1a7aa15eafa02286fe0b"
+INSTALL_COMMANDS = ("python -m pip install -r requirements-luxtts.txt\n"
+                    "python -m pip install --no-deps -r requirements-luxtts-nodeps.txt")
+# What each of the two commands installs. Looked up, not imported: they bring in torch and transformers.
+PACKAGES = ("linacodec", "zipvoice")
 LuxTTSReferenceStore = ReferenceStore("luxtts", requires_transcript=False)
 DEFAULTS = {
     "num_steps": 4, "guidance_scale": 3.0, "t_shift": 0.9,
@@ -32,13 +37,21 @@ DEFAULTS = {
 }
 
 
+def missing_reason():
+    """Why LuxTTS can't run here, or None when its packages are installed."""
+    for package in PACKAGES:
+        if importlib.util.find_spec(package) is None:
+            return tr("{package} is missing, see requirements-luxtts.txt", package=package)
+    return None
+
+
 def _load_lux(device):
     try:
         from zipvoice.luxvoice import LuxTTS
     except ImportError as error:
         raise RuntimeError(tr("LuxTTS dependencies are missing. In the app's Python environment, "
-                              "run: python -m pip install -r requirements-luxtts.txt. "
-                              "Details: {error}", error=error)) from error
+                              "run: {commands}. "
+                              "Details: {error}", commands=INSTALL_COMMANDS, error=error)) from error
     return LuxTTS(MODEL_ID, device=device, threads=2)
 
 
@@ -241,4 +254,14 @@ class LuxTTSBackendAdapter(BackendHooksMixin):
         return config.get("ref_duration", DEFAULTS["ref_duration"])
 
 
-register_engine("luxtts", LuxTTSBackendAdapter, display_name=LuxTTSBackendAdapter.display_name)
+def register():
+    """Registers LuxTTS, or marks it unavailable like an engine whose module can't be imported. This module
+    imports either way, for an engine built with its own loader."""
+    reason = missing_reason()
+    if reason is None:
+        register_engine("luxtts", LuxTTSBackendAdapter, display_name=LuxTTSBackendAdapter.display_name)
+    else:
+        mark_unavailable("luxtts", LuxTTSBackendAdapter.display_name, reason)
+
+
+register()

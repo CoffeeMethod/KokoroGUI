@@ -374,11 +374,13 @@ class TransportDock(QDockWidget):
 
     def set_status(self, message: str, kind: str = "info") -> None:
         """`kind` is "info" | "error" | "warning" | "success" | "busy" and
-        only changes the text color."""
+        only changes the text color. The colors are in the app stylesheet
+        (theme.py), so a theme switch recolors the line."""
         self._status_text = (message or "").split("\n")[0]
-        colors = {"error": "#ff5555", "warning": "orange", "success": "#2e8b57", "busy": "#1a73e8"}
-        color = colors.get(kind)
-        self.progress_bar.setStyleSheet(f"QProgressBar {{ color: {color}; }}" if color else "")
+        self.progress_bar.setProperty("kind", kind)
+        style = self.progress_bar.style()
+        style.unpolish(self.progress_bar)
+        style.polish(self.progress_bar)
         self._refresh_format()
 
     def set_progress(self, percent: float, detail: str = "", elapsed: float | None = None,

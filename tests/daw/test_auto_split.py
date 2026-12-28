@@ -320,3 +320,79 @@ def test_plan_tag_option_warnings_name_each_problem_once():
     assert len(problems) == 2
     assert "mood" in problems[0] and "overlap" in problems[1]
     assert plan_tag_option_warnings(Document.from_plain_text("[Sam]: One.", characters=[sam])) == []
+
+
+# ---------------------------------------------------------------------------
+# text no clip speaks (grill PG35)
+# ---------------------------------------------------------------------------
+
+
+def _ann_and_bob():
+    return Character.from_preset_dict("Ann", {}), Character.from_preset_dict("Bob", {})
+
+
+def test_a_fallback_character_takes_the_untagged_text_of_a_document_with_several():
+    ann, bob = _ann_and_bob()
+    doc = Document.from_plain_text("It was late.\n\n[Bob]: Hello.\n\n[Carol]: Who?", characters=[ann, bob])
+
+    triples, unmatched = plan_auto_split_clips(doc, split_by_paragraph=False, fallback_character_id=ann.id)
+
+    assert [(doc.text[s:e].strip(), cid) for s, e, cid in triples] == [
+        ("It was late.", ann.id), ("[Bob]: Hello.", bob.id)]
+    assert unmatched == ["Carol"]
+    # Without one, untagged text still waits for a single-character document.
+    triples, _unmatched = plan_auto_split_clips(doc, split_by_paragraph=False)
+    assert [cid for _s, _e, cid in triples] == [bob.id]
+
+
+def test_a_fallback_plan_goes_around_subproject_lines_and_skips_ranges_without_words():
+    ann, bob = _ann_and_bob()
+    text = "Before.\n\n\n\nAfter.\n\n[Bob]:\n\n[Bob]: * * *"
+    doc = Document.from_plain_text(text, characters=[ann, bob])
+    doc.insert_nested_clip(len("Before.\n\n"), {"kind": "embedded", "id": "x"}, "Chapter 1")
+
+    for by_paragraph in (False, True):
+        triples, _unmatched = plan_auto_split_clips(doc, by_paragraph, fallback_character_id=ann.id)
+        assert [(doc.text[s:e].strip(), cid) for s, e, cid in triples] == [("Before.", ann.id), ("After.", ann.id)]
+        assert not any(doc.overlaps_nested(s, e) for s, e, _cid in triples)
+
+
+def test_has_unspoken_text():
+    from kokoro_gui.daw.auto_split import has_unspoken_text
+
+    ann, _bob = _ann_and_bob()
+
+    def doc(text):
+        return Document.from_plain_text(text, characters=[ann])
+
+    assert has_unspoken_text(doc("Hello."))
+    assert has_unspoken_text(doc("[Nobody]: Hello."))
+    for silent in ("", " \n\n ", "[pause:2]", "* * *", "[Ann]:"):
+        assert not has_unspoken_text(doc(silent)), silent
+
+    only_nested = doc("")
+    only_nested.insert_nested_clip(0, {"kind": "embedded", "id": "x"}, "Chapter 1")
+    assert not has_unspoken_text(only_nested)
+    beside_nested = doc("Part one.\n\n")
+    beside_nested.insert_nested_clip(11, {"kind": "embedded", "id": "x"}, "Chapter 1")
+    assert has_unspoken_text(beside_nested)
+
+    partly = doc("Hello. World.")
+    partly.assign_character_to_range(0, 6, ann.id)
+    assert not has_unspoken_text(partly)
+
+
+def test_auto_split_commands_carry_pauses_fx_and_options():
+    from kokoro_gui.daw.auto_split import auto_split_commands
+
+    ann, bob = _ann_and_bob()
+    doc = Document.from_plain_text("[Ann:Radio]: One.\n\n[pause:2]\n\n[Bob:Gone, overlap:0.3]: Two.",
+                                   characters=[ann, bob])
+    triples, _unmatched = plan_auto_split_clips(doc, split_by_paragraph=False)
+
+    commands, missing = auto_split_commands(doc, triples, {"Radio"})
+
+    assert missing == ["Gone"]
+    assert [c.character_id for c in commands] == [ann.id, bob.id]
+    assert [c.clip_overrides for c in commands] == [{"fx_preset": "Radio"}, {"overlap_s": 0.3}]
+    assert [c.clip_fields for c in commands] == [{}, {"gap_before_s": 2.0}]

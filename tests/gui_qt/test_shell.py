@@ -198,7 +198,7 @@ def test_transport_dock_carries_generate_menu_and_status(qt_app):
     ]
     dock.set_status("Hello", "error")
     assert dock.status_text() == "Hello"
-    assert "#ff5555" in dock.progress_bar.styleSheet()
+    assert dock.progress_bar.property("kind") == "error"
     dock.set_progress(42, "clip 3/5", elapsed=61, eta="00:10")
     assert dock.progress_bar.value() == 42
     assert "clip 3/5" in dock.progress_bar.format()

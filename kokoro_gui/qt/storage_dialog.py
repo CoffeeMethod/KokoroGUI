@@ -14,6 +14,7 @@ before the worker starts.
 from __future__ import annotations
 
 import threading
+import time
 from typing import Callable
 
 from PySide6.QtCore import Signal
@@ -77,6 +78,10 @@ class StorageDialog(QDialog):
         self.size_labels: dict[str, QLabel] = {}
         self.clear_buttons: dict[str, QPushButton] = {}
         self._usage: dict[str, cache_admin.Usage] = {}
+        # What was asked for while the worker or the confirm question was up.
+        self._pending_clear: str | None = None
+        self._pending_limit = False
+        self._asking = False
 
         layout = QVBoxLayout(self)
         grid = QGridLayout()
@@ -108,6 +113,8 @@ class StorageDialog(QDialog):
                                       "at launch and after a whole-document or JIT generate. 0 keeps everything."))
         limit = app.settings.get(LIMIT_SETTING, cache_admin.DEFAULT_MAX_MB)
         self.limit_spin.setValue(limit if isinstance(limit, int) and not isinstance(limit, bool) else 0)
+        # The limit the cache was last trimmed to (the app trims at launch).
+        self._trimmed_mb: int | None = self.limit_spin.value()
         self.limit_spin.valueChanged.connect(self._on_limit_changed)
         self.limit_spin.editingFinished.connect(self.apply_limit)
         limit_row.addWidget(self.limit_spin)
@@ -125,6 +132,9 @@ class StorageDialog(QDialog):
         self.show_folder_button.clicked.connect(self.show_cache_folder)
         buttons.addButton(self.show_folder_button, QDialogButtonBox.ButtonRole.ActionRole)
         layout.addWidget(buttons)
+        # Enter in the size box must not press a button.
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
         self._workDone.connect(self._on_work_done)
         self.refresh()
@@ -135,13 +145,14 @@ class StorageDialog(QDialog):
         return self._thread is not None
 
     def wait_idle(self, timeout_s: float = 30.0) -> None:
-        """Blocks until the worker has finished and its result has been
-        applied. For tests and scripts."""
+        """Blocks until the worker, and any work it leads to, has finished
+        and its result has been applied. For tests and scripts."""
         from PySide6.QtWidgets import QApplication
 
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout_s)
+        deadline = time.monotonic() + timeout_s
+        while self._thread is not None and time.monotonic() < deadline:
+            self._thread.join(0.02)
+            QApplication.processEvents()
         QApplication.processEvents()
 
     def _start(self, what: str, work: Callable[[], object]) -> bool:
@@ -168,6 +179,8 @@ class StorageDialog(QDialog):
         what, result, error = payload
         self._thread = None
         if error is not None:
+            if what == "trim":
+                self._trimmed_mb = None
             self.note.setText(tr("Couldn't finish: {error}", error=error))
         elif what == "measure":
             self._usage = result
@@ -185,14 +198,26 @@ class StorageDialog(QDialog):
             self.note.setText(message)
             self.app.set_status(message, "success")
         self._sync_buttons()
-        if error is None and what != "measure":
+        if self._pending_limit:
+            self.apply_limit()
+        if self._thread is None and error is None and what != "measure":
             self.refresh()
+        self._run_pending_clear()
+
+    def _run_pending_clear(self) -> None:
+        if self._pending_clear is not None and self._thread is None:
+            key, self._pending_clear = self._pending_clear, None
+            self.clear(key)
+
+    def done(self, result: int) -> None:
+        self._pending_clear = None
+        super().done(result)
 
     def _sync_buttons(self) -> None:
         busy_app = self.app.is_busy()
-        working = self._thread is not None
+        # Stays on while a worker runs: `clear` waits for it.
         for button in self.clear_buttons.values():
-            button.setEnabled(not working and not busy_app)
+            button.setEnabled(not busy_app)
             button.setToolTip(tr("Wait for the current job to finish.") if busy_app
                               else tr("Delete the files in this row. Asks first."))
 
@@ -219,8 +244,12 @@ class StorageDialog(QDialog):
 
     def clear(self, key: str) -> bool:
         """The Clear button of the `key` row: asks with the size, then
-        deletes. Returns whether it started."""
-        if key not in self.clear_buttons or self._thread is not None:
+        deletes. Returns whether it started. While a worker runs it waits
+        for that and then asks, so the size in the question is current."""
+        if key not in self.clear_buttons or self._asking:
+            return False
+        if self._thread is not None:
+            self._pending_clear = key
             return False
         if self.app.is_busy():
             self.note.setText(tr("Wait for the current job to finish before clearing a cache."))
@@ -241,24 +270,31 @@ class StorageDialog(QDialog):
             text = (tr("Delete {describe} of reference codes?\n\n"
                        "Nothing is lost. The next generate encodes each reference again.",
                        describe=cache_admin.describe(usage)))
-        answer = QMessageBox.question(self, title, text,
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                                      QMessageBox.StandardButton.Cancel)
-        if answer != QMessageBox.StandardButton.Yes:
-            return False
-        return self._start("clear", lambda: (key, delete(folder)))
+        self._asking = True
+        try:
+            answer = QMessageBox.question(self, title, text,
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                          QMessageBox.StandardButton.Cancel)
+        finally:
+            self._asking = False
+        started = answer == QMessageBox.StandardButton.Yes and self._start("clear", lambda: (key, delete(folder)))
+        if not started and self._pending_limit:
+            self.apply_limit()
+        return started
 
     def _on_limit_changed(self, value: int) -> None:
         self.app._set_setting(LIMIT_SETTING, int(value))
 
     def apply_limit(self) -> None:
-        """Trims to the limit now, then measures again."""
-        if self._thread is not None:
-            return
-        folder = cache_admin.segment_cache_dir()
+        """Trims to the limit now, then measures again, if the limit changed
+        since the last trim. Waits for a running worker."""
+        self._pending_limit = self._thread is not None or self._asking
         max_mb = self.limit_spin.value()
-
+        if self._pending_limit or max_mb == self._trimmed_mb:
+            return
+        self._trimmed_mb = max_mb
         if max_mb > 0:
+            folder = cache_admin.segment_cache_dir()
             self._start("trim", lambda: cache_admin.trim_to_setting(max_mb, folder))
 
     def show_cache_folder(self) -> None:

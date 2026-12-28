@@ -94,6 +94,12 @@ class Palette:
     meter_clip: str
     accent: str
     accent_hover: str
+    # The status line on the progress bar, by kind ("info" uses `text`).
+    # 4.5:1 or better on the track and on the filled chunk.
+    status_error: str
+    status_warning: str
+    status_success: str
+    status_busy: str
     border: str
     hover: str
 
@@ -140,6 +146,10 @@ LIGHT = Palette(
     meter_clip="#dc2626",
     accent="#2563eb",
     accent_hover="#1d4fd8",
+    status_error="#6e1414",
+    status_warning="#5f2a05",
+    status_success="#0c3b1f",
+    status_busy="#172554",
     border="#d4d4d8",
     hover="#dedee1",
 )
@@ -182,6 +192,10 @@ DARK = Palette(
     meter_clip="#ef4444",
     accent="#4c8df6",
     accent_hover="#6ba1f8",
+    status_error="#ffd0d0",
+    status_warning="#ffd98a",
+    status_success="#b4f0c8",
+    status_busy="#c3ddff",
     border="#3a3d42",
     hover="#383b41",
 )
@@ -352,6 +366,10 @@ QProgressBar {{
     min-height: 20px; max-height: 20px;
 }}
 QProgressBar::chunk {{ background: {chunk}; border-radius: 4px; }}
+QProgressBar[kind="error"] {{ color: {pal.status_error}; }}
+QProgressBar[kind="warning"] {{ color: {pal.status_warning}; }}
+QProgressBar[kind="success"] {{ color: {pal.status_success}; }}
+QProgressBar[kind="busy"] {{ color: {pal.status_busy}; }}
 
 QSlider {{ background: transparent; }}
 QSlider::groove:horizontal {{ height: 4px; background: {pal.border}; border-radius: 2px; }}

@@ -13,7 +13,7 @@ engine picker:
   model is `WHISPER_MODEL` in `.env` (default `large-v3-turbo`), so a weak
   machine can pick a smaller one. The only engine with reliable word
   timestamps.
-- `"audio8"` - https://huggingface.co/Audio8/Audio8-ASR-0.1B. Higher quality,
+- `"audio8"` - https://huggingface.co/Edge0/Audio8-ASR-0.1B. Higher quality,
   needs `transformers`/`torch`, downloads multi-GB weights from Hugging Face
   on first use, and is CC-BY-NC-4.0 (non-commercial).
 - `"vosk"` - https://alphacephei.com/vosk. Fully offline and Apache-2.0
@@ -45,15 +45,8 @@ raises `NotImplementedError`).
 Every engine is lazy-imported (only inside its `_get_*_model()` helper,
 not at this module's top level) so importing this module - which happens
 whenever the Voice Reference dock is built - never triggers a model
-load/download by itself; only calling `transcribe_wav` does. Note
-`transformers` is already an indirect hard dependency of this app (the
-`kokoro` package imports it internally), so deferring *its* import isn't
-about avoiding the import itself - what's actually deferred is
-`AutoModel.from_pretrained(...)`/`AutoProcessor.from_pretrained(...)`, i.e.
-the network fetch and weights landing in memory. Audio8 loads with
-`trust_remote_code=True`, which executes Python code shipped in the model's
-HF repo the first time it's loaded - inherent to how this model is
-distributed, not something this module can avoid while still using it.
+load/download by itself; only calling `transcribe_wav` does. Audio8's model
+code is this project's own `audio8_asr.py`; only data files are downloaded.
 """
 from __future__ import annotations
 
@@ -71,10 +64,8 @@ from dotenv import find_dotenv, load_dotenv, set_key
 
 from kokoro_gui.i18n import N_, tr
 
-AUDIO8_MODEL_ID = "Audio8/Audio8-ASR-0.1B"
-# Pinned because the repo ships code we run (trust_remote_code). To bump: read the new commit with
-# HfApi().model_info(AUDIO8_MODEL_ID).sha, review the diff on the Hub, paste it here.
-AUDIO8_MODEL_REVISION = "8487da63d581fa4fc9b5c60444cb57c3a523d7aa"
+# The pinned commit is `REVISION` in audio8_asr.py.
+AUDIO8_MODEL_ID = "Edge0/Audio8-ASR-0.1B"
 # Kept as an alias - some external callers/notes may still reference the old
 # name from before this module supported more than one engine.
 ASR_MODEL_ID = AUDIO8_MODEL_ID
@@ -209,22 +200,20 @@ def get_asr_engine(engine_id: str) -> AsrEngineInfo:
 
 _model_lock = threading.Lock()
 _model = None
-_processor = None
 
 
 def _get_model():
-    """Lazily loads and caches the Audio8 ASR model/processor as a
-    process-wide singleton (guarded by a lock so two near-simultaneous
+    """Lazily loads and caches the `Audio8Recognizer` as a process-wide singleton (guarded by a lock so two near-simultaneous
     "Auto-Transcribe" clicks - or a batch run alongside one - don't each
     start their own multi-GB download/load)."""
-    global _model, _processor
+    global _model
 
     with _model_lock:
         if _model is not None:
-            return _model, _processor
+            return _model
 
         try:
-            from transformers import AutoModelForCausalLM, AutoProcessor
+            import transformers  # noqa: F401
         except ImportError as e:
             raise RuntimeError(
                 tr("Auto-transcription needs the 'transformers' package "
@@ -232,49 +221,24 @@ def _get_model():
             ) from e
 
         try:
-            processor = AutoProcessor.from_pretrained(
-                AUDIO8_MODEL_ID, revision=AUDIO8_MODEL_REVISION, trust_remote_code=True
-            )
-            model = AutoModelForCausalLM.from_pretrained(
-                AUDIO8_MODEL_ID, revision=AUDIO8_MODEL_REVISION, trust_remote_code=True
-            )
+            from kokoro_gui.engine.audio8_asr import load_recognizer
+
+            _model = load_recognizer()
         except Exception as e:
             raise RuntimeError(tr("Failed to load {audio8_model_id}: {error}", audio8_model_id=AUDIO8_MODEL_ID,
                                   error=e)) from e
-
-        _model, _processor = model, processor
-        return _model, _processor
+        return _model
 
 
 def _transcribe_wav_audio8(wav_path: str, max_new_tokens: int = 128) -> str:
-    """Transcribes `wav_path` (16kHz mono expected; the model resamples if
-    needed per its model card) to plain text via Audio8-ASR-0.1B's
-    chat-template audio interface. Blocking/CPU-or-GPU-bound - callers from
+    """Transcribes `wav_path` (any rate, resampled to 16kHz mono) to plain
+    text. Blocking/CPU-or-GPU-bound - callers from
     the GUI should run this off the main thread (see
     `VoiceCloneDock._on_transcribe_clicked`, which schedules it via
     `asyncio.to_thread` on the active engine's worker)."""
-    model, processor = _get_model()
-
-    conversation = [
-        {
-            "role": "user",
-            "content": [{"type": "audio", "path": wav_path}],
-        }
-    ]
-
+    model = _get_model()
     try:
-        inputs = processor.apply_chat_template(
-            conversation,
-            add_generation_prompt=True,
-            tokenize=True,
-            return_dict=True,
-            return_tensors="pt",
-        )
-        output_ids = model.generate(**inputs, max_new_tokens=max_new_tokens)
-        # Only decode the newly-generated tokens, not the echoed prompt.
-        prompt_len = inputs["input_ids"].shape[-1]
-        text = processor.decode(output_ids[0][prompt_len:], skip_special_tokens=True)
-        return text.strip()
+        return model.transcribe(wav_path, max_new_tokens=max_new_tokens)
     except Exception as e:
         raise RuntimeError(tr("Transcription failed: {error}", error=e)) from e
 

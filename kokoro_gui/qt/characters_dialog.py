@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import copy
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
+import playback
 from kokoro_gui.daw import library as library_ops
 from kokoro_gui.daw import library_copy
 from kokoro_gui.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character
@@ -138,6 +139,9 @@ class CharactersDialog(QDialog):
         self._current: Character | None = None
         self._loading = False
         self._previewing = False
+        self._played_timer = QTimer(self)  # clears "Playing preview." when the sound ends
+        self._played_timer.setSingleShot(True)
+        self._played_timer.timeout.connect(self._clear_playing_status)
 
         root = QHBoxLayout(self)
 
@@ -179,10 +183,10 @@ class CharactersDialog(QDialog):
         self.export_btn = QPushButton(tr("Export..."))
         self.export_btn.setToolTip(tr("Save characters, with their FX and voice files, to a share file for another "
                                       "machine."))
-        self.export_btn.clicked.connect(self.export_characters)
+        self.export_btn.clicked.connect(lambda _checked=False: self.export_characters())
         self.import_btn = QPushButton(tr("Import..."))
         self.import_btn.setToolTip(tr("Add the characters, FX and voices in a share file to the library."))
-        self.import_btn.clicked.connect(self.import_characters)
+        self.import_btn.clicked.connect(lambda _checked=False: self.import_characters())
         share_row.addWidget(self.export_btn)
         share_row.addWidget(self.import_btn)
         left.addLayout(share_row)
@@ -299,6 +303,11 @@ class CharactersDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         form.addRow(self.buttons)
         root.addWidget(right, 2)
+
+        # No default button: Qt would make Remove one, and Enter anywhere in
+        # the dialog would delete the character.
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
         self.reload()
         tips.label_rows(self)
@@ -537,6 +546,12 @@ class CharactersDialog(QDialog):
             return
         self._set_previewing(False)
         self.preview_status_label.setText(tr("Playing preview.") if success else payload)
+        if success:
+            self._played_timer.start(int(playback.duration_s(payload) * 1000))
+
+    def _clear_playing_status(self) -> None:
+        if self.preview_status_label.text() == tr("Playing preview."):
+            self.preview_status_label.clear()
 
     def _set_color_widgets(self, color: str) -> None:
         self.color_edit.setText(color)

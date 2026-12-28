@@ -32,6 +32,7 @@ is never the authoritative field.
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
 import uuid
 from dataclasses import dataclass, field
@@ -225,6 +226,19 @@ CLIP_SOURCES = ("generated", "imported", "nested")
 # `Run.kind` of the one read-only run a nested clip or a music bed owns: the
 # child's title, or the bed's file name.
 PLACEHOLDER = "placeholder"
+
+
+# `Clip.extra` keys a second Auto-split reads (grill PG36). Optional: an older
+# version keeps them as unknown fields, and a clip without them still opens.
+# The text the clip was made for, as `text_stamp`:
+CLIP_STAMP = "auto_split_text"
+# The gap Auto-split set from a `[pause:x]`, so a changed marker still counts:
+CLIP_GAP = "auto_split_gap"
+
+
+def text_stamp(text: str) -> str:
+    """A short hash of a clip's text, to see later whether it was edited."""
+    return hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 @dataclass
@@ -735,8 +749,32 @@ class Document(Tracked):
             if run.clip_id == clip.id and start >= offset:
                 run.clip_id = new_clip.id
         self.clips.insert(self.clips.index(clip) + 1, new_clip)
+        self._stamp_text(clip)
+        self._stamp_text(new_clip)
         self.touch()
         return new_clip
+
+    def _stamp_text(self, clip: Clip) -> None:
+        """Marks the clip's text as it is now as what the user asked for, so
+        a second Auto-split leaves it alone until it is edited."""
+        clip.extra = {**clip.extra, CLIP_STAMP: text_stamp(self.clip_text(clip))}
+
+    def trim_clip(self, clip_id: str, start: int, end: int) -> Clip:
+        """Shrinks a clip to `[start, end)`, inside its extent. The rest of
+        its text loses its clip. The clip keeps its id, settings and
+        segments, so it is fresh again when the text left is what they were
+        generated from."""
+        clip = self.get_clip(clip_id)
+        extent = self.clip_extent(clip_id) if clip is not None else None
+        if extent is None or not extent[0] <= start < end <= extent[1]:
+            raise ValueError(f"trim_clip: [{start}, {end}) isn't inside clip {clip_id!r}")
+        if start > extent[0]:
+            self._retag_range(extent[0], start, None, None)
+        if end < extent[1]:
+            self._retag_range(end, extent[1], None, None)
+        self._stamp_text(clip)
+        self.touch()
+        return clip
 
     def join_problem(self, first: Clip, second: Clip) -> Optional[str]:
         """Why `second` can't be joined onto `first`, or None when it can.
@@ -781,6 +819,8 @@ class Document(Tracked):
         self._normalize_runs()
         if first.source == IMPORTED:
             self.refresh_imported_segments({first.id})
+        else:
+            self._stamp_text(first)
         self.touch()
         return first
 
@@ -1211,6 +1251,9 @@ class Document(Tracked):
             self._retag_range(l_start, l_end, leftover_clip.id, leftover_clip.run_kind)
         if any(c.source == IMPORTED for c in leftover_clips):
             self.refresh_imported_segments({c.id for c in leftover_clips})
+        for clip in (new_clip, *leftover_clips):
+            if clip is not None and clip.source != IMPORTED:
+                self._stamp_text(clip)
 
         return new_clip
 

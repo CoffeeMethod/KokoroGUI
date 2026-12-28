@@ -280,7 +280,7 @@ class AssignCharacterCommand(Command):
     """
 
     def __init__(self, start: int, end: int, character_id, clip_fields: "dict | None" = None,
-                 clip_overrides: "dict | None" = None):
+                 clip_overrides: "dict | None" = None, clip_extra: "dict | None" = None):
         self.start = start
         self.end = end
         self.character_id = character_id
@@ -290,6 +290,8 @@ class AssignCharacterCommand(Command):
         # Entries merged into the new clip's `overrides`, e.g.
         # `{"fx_preset": "Radio"}` from a `[Name:Radio]:` tag (grill TE12).
         self.clip_overrides = dict(clip_overrides or {})
+        # Entries merged into the new clip's `extra` (`models.CLIP_GAP`).
+        self.clip_extra = dict(clip_extra or {})
         self._snapshot: "_EditSnapshot | None" = None
         self._created_track_ids: list = []
         self.new_clip_id: "str | None" = None
@@ -302,6 +304,8 @@ class AssignCharacterCommand(Command):
             setattr(new_clip, name, copy.deepcopy(value))
         for key, value in self.clip_overrides.items():
             new_clip.overrides[key] = copy.deepcopy(value)
+        if self.clip_extra:
+            new_clip.extra = {**new_clip.extra, **copy.deepcopy(self.clip_extra)}
         self.new_clip_id = new_clip.id
         # A character's first use makes its track (grill PR4); undo takes it
         # away again.
@@ -313,6 +317,26 @@ class AssignCharacterCommand(Command):
         created = set(self._created_track_ids)
         if created:
             document.tracks = [t for t in document.tracks if t.id not in created]
+
+
+class TrimClipCommand(Command):
+    """Wraps `Document.trim_clip`: a clip shrinks to part of its text and
+    keeps everything else. Auto-split uses it on an edited clip."""
+
+    def __init__(self, clip_id: str, start: int, end: int):
+        self.clip_id = clip_id
+        self.start = start
+        self.end = end
+        self._snapshot: "_EditSnapshot | None" = None
+
+    def do(self, document) -> None:
+        extent = document.clip_extent(self.clip_id) or (self.start, self.end)
+        self._snapshot = snapshot = _EditSnapshot(document, *extent)
+        document.trim_clip(self.clip_id, self.start, self.end)
+        snapshot.seal(document)
+
+    def undo(self, document) -> None:
+        self._snapshot.restore(document)
 
 
 class SplitClipCommand(Command):

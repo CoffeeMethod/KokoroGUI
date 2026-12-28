@@ -887,3 +887,415 @@ def test_copy_imported_audio_only_copies_files_from_the_parents_imported_folder(
     assert document.source_path("out") is None and document.source_path("priv") is None
     assert bed_out.original_audio_path is None and bed_private.original_audio_path is None
     assert "source_track" not in document.settings
+
+
+# -- text no clip speaks: Generate auto-splits it first (grill PG35) -----------------
+
+
+def _engine(qt_app):
+    """The stub engine of the background tests, answering with one result per
+    segment the real one would make (tags stripped, long text split)."""
+    from kokoro_gui.daw.dirty import predict_segment_texts, spoken_text
+    from tests.gui_qt.test_cross_project_generation import Engine
+
+    class SegmentEngine(Engine):
+        def resolve(self, index):
+            outcomes = []
+            for clip_id, text, config in self.group(index):
+                os.makedirs(config["out_dir"], exist_ok=True)
+                results = []
+                for i, piece in enumerate(predict_segment_texts(spoken_text(text, config), config)):
+                    path = os.path.join(config["out_dir"], f"{clip_id}_{i}.wav")
+                    sf.write(path, np.full(2400, 0.2, dtype=np.float32), 24000)
+                    results.append({"path": path, "text": piece, "duration": 0.1, "seg_idx": i})
+                outcomes.append({"clip_id": clip_id, "success": True, "error": "", "cancelled": False,
+                                 "results": results})
+            self.futures[index].set_result(outcomes)
+            self.qt_app.wait_for_queue()
+
+    return SegmentEngine(qt_app)
+
+
+def _run_all(qt_app, engine):
+    """Resolves every batch the queue starts until it goes idle."""
+    import time
+
+    index = 0
+    deadline = time.monotonic() + 30
+    qt_app.wait_for_queue()
+    while qt_app.queue_active and time.monotonic() < deadline:
+        if index < len(engine.futures):
+            engine.resolve(index)
+            index += 1
+        qt_app.wait_for_queue()
+    assert not qt_app.queue_active and index == len(engine.futures)
+
+
+def _add_character(qt_app, name):
+    """`name` in the root and in every open subproject, as a new child gets it."""
+    import copy
+
+    from kokoro_gui.daw.models import Character
+
+    character = Character.from_preset_dict(name, {"voice": "am_michael"})
+    for project in qt_app.open_projects():
+        project.document.characters.append(copy.deepcopy(character))
+    return character
+
+
+def _spoken(document):
+    """`[(text, character name)]` of the clips, in text order."""
+    clips = sorted(document.clips, key=lambda c: document.clip_extent(c.id)[0])
+    return [(document.clip_text(c).strip(), document.get_character(c.character_id).name)
+            for c in clips if not c.has_placeholder]
+
+
+def _nested_of(qt_app, child):
+    return qt_app.parent_of(child).document.get_clip(child.clip_id)
+
+
+def _silent_mixdown(child):
+    """What the old build left: 0.4 s of silence rendered from the document
+    as it is, so the digest matches."""
+    path = project_io.mixdown_file(child.project_dir, "wav")
+    sf.write(path, np.zeros(9600, dtype=np.float32), 24000)
+    project_io.write_mixdown_info(child.project_dir, path, child.digest, 0.4, 24000)
+    child.state_cache = None
+
+
+def test_generate_speaks_imported_chapters(qt_app):
+    one, two = qt_app.new_from_sections([("One", "First chapter."), ("Two", "Second chapter.")])
+    first = qt_app.root.document.characters[0]
+    engine = _engine(qt_app)
+    assert [qt_app.nested_state(_nested_of(qt_app, c)) for c in (one, two)] == ["stale", "stale"]
+
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+
+    for child, text in ((one, "First chapter."), (two, "Second chapter.")):
+        assert _spoken(child.document) == [(text, first.name)]
+        assert child.document.clips[0].character_id == first.id
+        assert project_io.read_mixdown_info(child.project_dir) is not None
+        assert qt_app.nested_state(_nested_of(qt_app, child)) == "ok"
+    assert qt_app.transport_dock.status_text() == "Generated 2 clip(s)."
+
+
+def test_generate_speaks_both_credits(qt_app):
+    qt_app.document.text = "Call me Ishmael."
+    _generated_clip(qt_app, 0, 16)
+    made = qt_app.add_credits({"title": "Moby Dick", "author": "Herman Melville", "narrator": "Sam"})
+    assert len(made) == 2
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+
+    for child in made:
+        assert len(_spoken(child.document)) == 1
+        assert qt_app.nested_state(_nested_of(qt_app, child)) == "ok"
+
+
+def test_tags_go_to_their_characters_and_the_rest_to_the_first(qt_app):
+    child, = qt_app.new_from_sections([("One", "It was late.\n\n[Bob]: Hello.\n\n[Carol, mood:sad]: Who?")])
+    _add_character(qt_app, "Bob")
+    first = qt_app.root.document.characters[0].name
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+
+    assert _spoken(child.document) == [("It was late.", first), ("[Bob]: Hello.", "Bob")]
+    status = qt_app.transport_dock.status_text()
+    assert status.startswith("Generated 2 clip(s). No character found for: Carol.") and "mood" in status
+
+
+def test_the_untagged_text_goes_to_the_roots_first_character_not_the_childs(qt_app):
+    child, = qt_app.new_from_sections([("One", "It was late.")])
+    bob = _add_character(qt_app, "Bob")
+    child.document.characters.reverse()
+    root = qt_app.root.document
+    assert qt_app.narrator_for(child).id == root.characters[0].id
+    root.characters.reverse()
+    assert qt_app.narrator_for(child).id == bob.id
+    root.characters.clear()
+    assert qt_app.narrator_for(child) is child.document.characters[0]
+
+
+def test_split_by_paragraph_is_honoured(qt_app):
+    child, = qt_app.new_from_sections([("One", "First.\n\nSecond.")])
+    qt_app.settings["auto_split_by_paragraph"] = True
+    assert qt_app.speak_unspoken_text(child)
+    assert [text for text, _name in _spoken(child.document)] == ["First.", "Second."]
+
+
+def test_no_character_or_only_unknown_speakers_fails_without_a_render_or_a_dialog(qt_app, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from kokoro_gui.daw import genqueue
+
+    nobody, unknown, fine = qt_app.new_from_sections([
+        ("One", "First."), ("Two", "[Carol]: Hi.\n\n[Dave]: Hello."), ("Three", "Third.")])
+    nobody.document.characters.clear()
+    dialogs = []
+    for name in ("warning", "information", "critical", "question"):
+        monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: dialogs.append(a)))
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+
+    assert [i.state for i in qt_app.generation_queue.items] == [genqueue.FAILED, genqueue.FAILED, genqueue.DONE]
+    for child in (nobody, unknown):
+        assert child.document.clips == [] and not child.document.undo_stack.can_undo()
+        assert project_io.read_mixdown_info(child.project_dir) is None
+        assert qt_app.nested_state(_nested_of(qt_app, child)) == "stale"
+    assert qt_app.nested_state(_nested_of(qt_app, fine)) == "ok"
+    assert not dialogs
+    status = qt_app.transport_dock.status_text()
+    assert "No character can speak the text in: One, Two. It stays stale." in status
+    assert "No character found for: Carol, Dave." in status
+
+
+def test_render_subproject_refuses_text_without_clips(qt_app):
+    child, = qt_app.new_from_sections([("One", "First.")])
+    assert qt_app.render_subproject(child) is False
+    assert project_io.read_mixdown_info(child.project_dir) is None
+
+
+def test_an_empty_subproject_still_renders_as_before(qt_app):
+    child, = qt_app.new_from_sections([("One", "")])
+    child.document.set_plain_text(" \n\n ")
+    qt_app.save_settings()
+
+    qt_app.on_generate_clicked()
+    qt_app.wait_for_project_io()
+    qt_app.wait_for_queue()
+
+    assert child.document.clips == []
+    assert qt_app.nested_state(_nested_of(qt_app, child)) == "ok"
+
+
+def test_an_old_silent_mixdown_does_not_count_and_the_chapter_recovers(qt_app):
+    from kokoro_gui.daw import outline
+
+    text = "First chapter, with a good deal to say. " * 20
+    child, = qt_app.new_from_sections([("One", text)])
+    nested = _nested_of(qt_app, child)
+    _silent_mixdown(child)
+    qt_app.refresh_timeline()
+
+    assert qt_app.nested_state(nested) == "stale"
+    assert qt_app.nested_audio_path(nested) is None and qt_app.clip_duration_s(nested) is None
+    placed = qt_app.build_arrangement(qt_app.root).by_clip_id()[nested.id]
+    assert placed.estimated and placed.duration_s > 20
+    row, = qt_app.outline_dock.current_outline().rows
+    assert row.status == outline.NOT_STARTED and row.duration_s == placed.duration_s
+
+    engine = _engine(qt_app)
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+    assert qt_app.nested_state(nested) == "ok"
+    assert len(_spoken(child.document)) == 1
+
+
+def test_a_closed_child_with_an_old_silent_mixdown_is_stale_and_recovers(qt_app, tmp_path):
+    import kokoro_gui.qt.app as qt_app_module
+    from kokoro_gui.daw import outline
+
+    child, empty = qt_app.new_from_sections([("One", "First chapter."), ("Two", "")])
+    qt_app.save_project_as(str(tmp_path / "book"))
+    qt_app.wait_for_project_io()
+    for project in (child, empty):
+        _silent_mixdown(project)
+    clip_id, empty_id = child.clip_id, empty.clip_id
+    qt_app.close()
+
+    second = qt_app_module.QtTTSApp()
+    try:
+        second.wait_for_project_io()
+        nested = second.document.get_clip(clip_id)
+        assert second.children == {}
+        assert second.nested_state(nested) == "stale"
+        assert second.nested_audio_path(nested) is None and second.clip_duration_s(nested) is None
+        assert second.nested_state(second.document.get_clip(empty_id)) == "ok"
+        assert [r.status for r in second.outline_dock.current_outline().rows] == [outline.NOT_STARTED, outline.DONE]
+        assert second.children == {}
+
+        engine = _engine(second)
+        second.on_generate_clicked()
+        _run_all(second, engine)
+        assert second.nested_state(nested) == "ok"
+        assert len(_spoken(second.child_project(nested).document)) == 1
+    finally:
+        second._generating = False
+        second.close()
+
+
+def test_the_assignment_is_one_undo_step_and_undoing_it_makes_the_chapter_stale(qt_app):
+    child, = qt_app.new_from_sections([("One", "First.\n\n[Bob]: Second.\n\n[Bob]: Third.")])
+    _add_character(qt_app, "Bob")
+    nested = _nested_of(qt_app, child)
+    engine = _engine(qt_app)
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+    assert len(child.document.clips) == 3 and qt_app.nested_state(nested) == "ok"
+
+    qt_app.selection.select_clip(nested.id)
+    assert qt_app.focus is child
+    qt_app.undo()
+
+    assert child.document.clips == [] and not child.document.undo_stack.can_undo()
+    assert qt_app.nested_state(nested) == "stale"
+    qt_app.save_settings()
+    assert qt_app.nested_state(nested) == "stale"
+    qt_app.redo()
+    assert len(child.document.clips) == 3
+
+
+def test_a_child_on_screen_shows_its_new_clips(qt_app, monkeypatch):
+    child, = qt_app.new_from_sections([("One", "First chapter.")])
+    qt_app.enter_subproject(_nested_of(qt_app, child))
+    whole_document = []
+    monkeypatch.setattr(qt_app, "start_conversion", lambda: whole_document.append(1))
+    painted = []
+    monkeypatch.setattr(qt_app.editor, "rehighlight", lambda: painted.append(len(child.document.clips)))
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()
+
+    clip, = child.document.clips
+    assert not whole_document and painted and painted[0] == 1
+    qt_app.flush_updates()
+    assert clip.id in qt_app.timeline_dock.timeline_view._blocks_by_clip_id
+    on_disk = project_io.load_project_dir(child.project_dir).document
+    assert [c.id for c in on_disk.clips] == [clip.id]
+    _run_all(qt_app, engine)
+    assert qt_app.nested_state(_nested_of(qt_app, child)) == "ok"
+
+
+def test_generate_inside_a_subproject_nobody_can_speak_says_so(qt_app, monkeypatch):
+    child, = qt_app.new_from_sections([("One", "First chapter.")])
+    qt_app.enter_subproject(_nested_of(qt_app, child))
+    child.document.characters.clear()
+    monkeypatch.setattr(qt_app, "start_conversion", lambda: (_ for _ in ()).throw(AssertionError("whole document")))
+    qt_app.on_generate_clicked()
+    assert child.document.clips == [] and not qt_app.queue_active
+    assert "No character can speak the text in: One." in qt_app.transport_dock.status_text()
+
+
+def test_the_top_level_project_keeps_the_whole_document_path(qt_app, monkeypatch):
+    qt_app.document.text = "No clips here."
+    whole_document = []
+    monkeypatch.setattr(qt_app, "start_conversion", lambda: whole_document.append(1))
+    qt_app.on_generate_clicked()
+    assert whole_document == [1] and qt_app.document.clips == []
+
+
+def test_a_partly_assigned_subproject_keeps_its_loose_text(qt_app):
+    child, = qt_app.new_from_sections([("One", "First. Second.")])
+    character = child.document.characters[0]
+    child.document.assign_character_to_range(0, 6, character.id)
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+
+    assert _spoken(child.document) == [("First.", character.name)]
+    assert not child.document.undo_stack.can_undo()
+    assert qt_app.nested_state(_nested_of(qt_app, child)) == "ok"
+
+
+def _part_with_chapter(qt_app, part_text, chapter_text):
+    """Root > "Part" (`part_text`, then a chapter's line) > "Chapter"."""
+    part, = qt_app.new_from_sections([("Part", part_text)])
+    qt_app.enter_subproject(_nested_of(qt_app, part))
+    chapter = qt_app.new_subproject(len(part.document.text), title="Chapter")
+    chapter.document.set_plain_text(chapter_text)
+    qt_app._autosave_one(chapter)
+    qt_app.set_level(qt_app.root)
+    qt_app.schedule_save()
+    return part, chapter
+
+
+def test_a_grandchild_and_the_text_beside_it_are_spoken(qt_app):
+    part, chapter = _part_with_chapter(qt_app, "Part one.\n\n", "The chapter.")
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+
+    first = qt_app.root.document.characters[0].name
+    assert _spoken(chapter.document) == [("The chapter.", first)]
+    assert _spoken(part.document) == [("Part one.", first)]
+    assert qt_app.nested_state(_nested_of(qt_app, chapter)) == "ok"
+    assert qt_app.nested_state(_nested_of(qt_app, part)) == "ok"
+    # The part's mixdown was rendered last, with the chapter in it.
+    assert project_io.read_mixdown_info(part.project_dir)["duration_s"] > 0.2
+
+
+def test_a_grandchild_that_cannot_be_spoken_ends_the_run_and_leaves_both_stale(qt_app):
+    part, chapter = _part_with_chapter(qt_app, "", "[Carol]: Hi.")
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()
+    _run_all(qt_app, engine)
+
+    assert len(qt_app.generation_queue.items) == 3  # the part, the chapter, the part again
+    assert qt_app.nested_state(_nested_of(qt_app, chapter)) == "stale"
+    assert qt_app.nested_state(_nested_of(qt_app, part)) == "stale"
+    assert project_io.read_mixdown_info(part.project_dir) is None
+
+
+def test_rendering_a_grandchild_outdates_the_mixdown_that_holds_its_silence(qt_app):
+    part, chapter = _part_with_chapter(qt_app, "", "The chapter.")
+    for project in (chapter, part):
+        qt_app._autosave_one(project)
+        _silent_mixdown(project)
+    qt_app.enter_subproject(_nested_of(qt_app, part))
+    engine = _engine(qt_app)
+
+    qt_app.on_generate_clicked()  # from inside the part, so nothing renders the part
+    _run_all(qt_app, engine)
+
+    assert qt_app.nested_state(_nested_of(qt_app, chapter)) == "ok"
+    assert qt_app.nested_state(_nested_of(qt_app, part)) == "stale"
+    assert qt_app.nested_audio_path(_nested_of(qt_app, part)) is not None
+
+
+def test_a_parked_projects_chapters_are_spoken_in_the_background(qt_app, tmp_path, monkeypatch):
+    one, two = qt_app.new_from_sections([("One", "First chapter."), ("Two", "Second chapter.")])
+    qt_app.save_project_as(str(tmp_path / "book"))
+    qt_app.wait_for_project_io()
+    monkeypatch.setattr(type(qt_app), "_ask_close_choice", lambda self: "save")
+    book = qt_app.root
+    engine = _engine(qt_app)
+    qt_app.on_generate_clicked()
+    qt_app.wait_for_queue()
+    assert len(engine.futures) == 1 and two.document.clips == []
+
+    qt_app.new_project()
+    qt_app.wait_for_project_io()
+    assert qt_app.root is not book and book.project_id in qt_app.parked_projects
+    text = qt_app.editor.toPlainText()
+    engine.resolve(0)
+    assert _spoken(two.document) == [("Second chapter.", book.document.characters[0].name)]
+    engine.resolve(1)
+    qt_app.wait_for_queue()
+
+    for child in (one, two):
+        assert child.document.dirty_clips() == []
+        assert project_io.read_mixdown_info(child.project_dir) is not None
+    assert not qt_app.parked_projects
+    assert qt_app.document.clips == [] and qt_app.editor.toPlainText() == text
+
+
+def test_the_unified_layout_puts_the_new_clips_on_lanes_in_the_same_undo_step(qt_app):
+    child, = qt_app.new_from_sections([("One", "First.\n\n[Bob]: Second.")])
+    _add_character(qt_app, "Bob")
+    child.document.settings["track_layout"] = {"mode": "unified", "lanes": 2}
+    tracks = len(child.document.tracks)
+    assert qt_app.speak_unspoken_text(child)
+    lanes = [child.document.get_track(c.track_id).lane for c in child.document.clips]
+    assert len(lanes) == 2 and None not in lanes
+    child.document.undo_stack.undo()
+    assert child.document.clips == [] and len(child.document.tracks) == tracks

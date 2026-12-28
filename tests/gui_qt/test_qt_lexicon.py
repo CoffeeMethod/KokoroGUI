@@ -2,6 +2,7 @@
 the debounced autosave), and the dock edits, orders and tests them."""
 import json
 
+import pytest
 from PySide6.QtCore import Qt
 
 
@@ -325,3 +326,18 @@ def test_how_will_this_be_read_needs_a_selection(qt_app):
     menu = qt_app.editor._build_context_menu()
     action = next(a for a in menu.actions() if a.text() == "How will this be read?")
     assert not action.isEnabled()
+
+
+@pytest.mark.parametrize("code", ["en", "es", "fr", "hi", "ja", "pt", "zh"])
+def test_the_lexicon_panel_fits_the_dock_in_every_language(qt_app, code):
+    from kokoro_gui import i18n
+    from kokoro_gui.qt.docks.lexicon_dock import LexiconDock
+
+    try:
+        assert i18n.set_language(code) == code
+        dock = LexiconDock(qt_app)
+        content = dock.widget().widget()
+        # 50 characters is about a third of a 1080p window.
+        assert content.minimumSizeHint().width() <= 50 * dock.fontMetrics().averageCharWidth()
+    finally:
+        i18n.set_language("en")
