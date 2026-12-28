@@ -657,7 +657,7 @@ def test_stop_right_after_a_real_detach(tmp_path):
         time.sleep(0.1)
     assert set(os.listdir(root)) <= {"player.lock", "player.log"}
     # Nothing when it was stopped before it began, else this error. Never "not played: disabled".
-    assert (root / "player.log").read_text().strip() in ("", "stopped before it played anything")
+    assert (root / "player.log").read_text().strip() in ("", "interrupted: stopped before it played anything")
 
 
 def test_a_waiting_child_has_already_read_its_text(tmp_path):

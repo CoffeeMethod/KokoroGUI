@@ -104,9 +104,11 @@ jobs:
         # QtGui and the offscreen platform plugin link against. If PySide6
         # reports another missing library, its error names the package to add
         # (libxkbcommon-x11-0 or libxcb-cursor0 for the xcb plugin).
+        # fonts-lohit-deva: the runner has no Hindi font, and the boxes Qt
+        # draws instead are wider than the text the layout tests measure.
         run: |
           sudo apt-get update
-          sudo apt-get install -y libportaudio2 libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+          sudo apt-get install -y libportaudio2 libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-lohit-deva
 
       - name: Install dependencies
         run: |
