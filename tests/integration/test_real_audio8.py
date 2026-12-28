@@ -16,7 +16,9 @@ import soundfile as sf
 pytestmark = pytest.mark.integration
 
 REFERENCE = "Good morning everyone. I would like to welcome you to the city library, where the reading room opens at nine."
-SPOKEN = "The quick brown fox jumps over the lazy dog, and then it runs home."
+# Two sentences: Audio8 ASR can return an empty string for a recording of a few seconds.
+SPOKEN = ("The quick brown fox jumps over the lazy dog, and then it runs home. "
+          "By the time it gets there, the rain has stopped and the moon is out.")
 
 
 def _words(text):
@@ -51,7 +53,7 @@ def test_audio8_says_what_it_was_given(reference, timestamped_output_dir, monkey
         torch.manual_seed(0)
         audio = engine.generate_segment(
             SPOKEN, reference, REFERENCE, 1.0, "English",
-            sampling={"max_new_tokens": 200, "temperature": 0.8, "top_p": 0.95, "top_k": 50})
+            sampling={"max_new_tokens": 400, "temperature": 0.8, "top_p": 0.95, "top_k": 50})
     finally:
         engine.worker.stop()
     timestamped_output_dir.mkdir(parents=True, exist_ok=True)
