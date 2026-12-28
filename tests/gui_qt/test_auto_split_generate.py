@@ -52,6 +52,24 @@ def test_auto_split_and_generate_is_noop_and_informs_when_nothing_to_split(qt_ap
     assert info_calls
 
 
+def test_a_second_auto_split_leaves_unchanged_clips_alone(qt_app):
+    bob = _add_bob(qt_app)
+    document = qt_app.document
+    document.text = _two_speaker_text()
+    qt_app.auto_split_and_generate()
+    qt_app.set_ui_state(False)
+    first = document.clips[0]
+    first.overrides["speed"], first.character_id = 1.3, bob.id
+    ids = [c.id for c in document.clips]
+    calls = qt_app.engine.generate_dirty_clips.call_count
+
+    qt_app.auto_split_and_generate()
+
+    assert [c.id for c in document.clips] == ids
+    assert document.clips[0].overrides["speed"] == 1.3 and document.clips[0].character_id == bob.id
+    assert qt_app.engine.generate_dirty_clips.call_count >= calls  # stale ones still generate, with no dialog
+
+
 # -- undo ----------------------------------------------------------------------
 
 

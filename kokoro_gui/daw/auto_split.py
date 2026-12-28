@@ -39,7 +39,9 @@ not re-derived here):
 """
 from __future__ import annotations
 
+import copy
 import re
+from bisect import bisect_left, bisect_right
 
 from kokoro_gui.engine.text_extraction import (
     PAUSE_MARKER_PATTERN, find_character_fx_spans, strip_markup, tag_overrides,
@@ -76,47 +78,108 @@ def has_unspoken_text(document) -> bool:
     return any(run.clip_id is None and _has_words(run.text) for run in document.runs)
 
 
-def _carve_placeholders(document, triples: list) -> list:
-    """Cuts the subproject and music bed lines out of the planned ranges, so
-    the text around them keeps its speaker. A piece loses the blank lines at
-    its ends, which are the paragraph gap to its neighbour, and a range with
-    no words is dropped."""
-    from kokoro_gui.daw.models import PLACEHOLDER
-
-    blocked = []
-    pos = 0
-    for run in document.runs:
-        if run.kind == PLACEHOLDER:
-            blocked.append((pos, pos + len(run.text)))
-        pos += len(run.text)
-    text = document.text
+def _speech_clips(document) -> list:
+    """`(start, end, clip)` of every clip that isn't a subproject's or a music
+    bed's line, in text order."""
     out = []
-    for start, end, character_id in triples:
-        inside = [(b_start, b_end) for b_start, b_end in blocked if b_start < end and b_end > start]
-        cursor = start
-        for b_start, b_end in inside + [(end, end)]:
-            piece = text[cursor:b_start]
-            if _has_words(piece):
-                lead = len(piece) - len(piece.lstrip()) if inside else 0
-                trail = len(piece) - len(piece.rstrip()) if inside else 0
-                out.append((cursor + lead, b_start - trail, character_id))
-            cursor = max(cursor, b_end)
+    for clip in document.clips:
+        extent = None if clip.has_placeholder else document.clip_extent(clip.id)
+        if extent is not None:
+            out.append((extent[0], extent[1], clip))
+    out.sort(key=lambda c: c[0])
     return out
 
 
-def _carve_pauses(text: str, triples: list) -> tuple:
+def split_clips_by_edit(document) -> tuple:
+    """`(unchanged, edited)`, each `(start, end, clip)` in text order, for a
+    second Auto-split (grill PG36). A clip is unchanged while its text is what
+    it was made for (`models.CLIP_STAMP`), and a recording always is. A clip
+    with no stamp, from an older project, counts as edited only when a
+    speaker tag starts inside it."""
+    from kokoro_gui.daw.models import CLIP_STAMP, IMPORTED, text_stamp
+
+    text = document.text
+    tags = [span.start for span in find_character_fx_spans(text)]
+    unchanged, edited = [], []
+    for start, end, clip in _speech_clips(document):
+        stamp = clip.extra.get(CLIP_STAMP)
+        if clip.source == IMPORTED:
+            same = True
+        elif isinstance(stamp, str):
+            same = stamp == text_stamp(document.clip_text(clip))
+        else:
+            same = bisect_right(tags, start) == bisect_left(tags, end)
+        (unchanged if same else edited).append((start, end, clip))
+    return unchanged, edited
+
+
+def _without_blank_lines(text: str, start: int, end: int) -> tuple:
+    """`(start, end)` without the line breaks at its ends, which are the
+    paragraph gap to its neighbour. A space on the same line stays."""
+    piece = text[start:end]
+    lead = piece[:len(piece) - len(piece.lstrip())].rfind("\n") + 1
+    trail = piece[len(piece.rstrip()):].find("\n")
+    return start + lead, end if trail < 0 else start + len(piece.rstrip()) + trail
+
+
+def _cut_ranges(text: str, triples: list, blocked: list, borders: list, drop_wordless: bool = False) -> list:
+    """The planned ranges without the `(start, end)` stretches in `blocked`,
+    and cut where a stretch in `borders` starts or ends. A cut piece loses the
+    blank lines at its ends, and one with no words is dropped (with `drop_wordless`, a whole range too)."""
+    stops = sorted([(s, e, False) for s, e in blocked] + [(s, e, True) for s, e in borders])
+    ends = [e for _s, e, _keep in stops]
+    out = []
+    for start, end, character_id in triples:
+        pieces = []
+        cursor = start
+        index = bisect_right(ends, start)
+        while index < len(stops) and stops[index][0] < end:
+            s_start, s_end, keep = stops[index]
+            pieces.append((cursor, max(cursor, s_start)))
+            if keep:
+                pieces.append((max(cursor, s_start), min(end, s_end)))
+            cursor = max(cursor, min(end, s_end))
+            index += 1
+        pieces.append((cursor, end))
+        for p_start, p_end in pieces:
+            piece = text[p_start:p_end]
+            if (p_start, p_end) == (start, end) and not drop_wordless:
+                out.append((start, end, character_id))
+            elif _has_words(piece):
+                if (p_start, p_end) != (start, end):
+                    p_start, p_end = _without_blank_lines(text, p_start, p_end)
+                out.append((p_start, p_end, character_id))
+    return out
+
+
+def _placeholder_ranges(document) -> list:
+    """`(start, end)` of each subproject and music bed line."""
+    from kokoro_gui.daw.models import PLACEHOLDER
+
+    out = []
+    pos = 0
+    for run in document.runs:
+        if run.kind == PLACEHOLDER:
+            out.append((pos, pos + len(run.text)))
+        pos += len(run.text)
+    return out
+
+
+def _carve_pauses(text: str, triples: list, unchanged=()) -> tuple:
     """Cuts every `[pause:x]` marker out of the planned ranges, so a marker
     stays in the transcript as untagged text and is never spoken. A marker
     inside a range splits it in two. Returns `(triples, gaps)`: `gaps` maps
     a resulting range's start to the pause that precedes it, which becomes
-    that clip's `gap_before_s`."""
+    that clip's `gap_before_s`. A pause before one of the `unchanged` clips is
+    that clip's, so no later range gets it."""
     markers = find_pause_markers(text)
     if not markers:
         return triples, {}
     out = []
     gaps = {}
-    pending = None
+    pending = None  # (where the marker ends, seconds)
     index = 0
+    clip_starts = [start for start, _end, _clip in unchanged]
 
     def emit(start, end, character_id):
         nonlocal pending
@@ -124,18 +187,19 @@ def _carve_pauses(text: str, triples: list) -> tuple:
             return
         out.append((start, end, character_id))
         if pending is not None:
-            gaps[start] = pending
+            if bisect_left(clip_starts, pending[0]) == bisect_left(clip_starts, start):
+                gaps[start] = pending[1]
             pending = None
 
     for start, end, character_id in sorted(triples, key=lambda t: t[0]):
         while index < len(markers) and markers[index][0] < start:
-            pending = markers[index][2]
+            pending = markers[index][1:]
             index += 1
         cursor = start
         while index < len(markers) and markers[index][1] <= end:
             m_start, m_end, seconds = markers[index]
             emit(cursor, m_start, character_id)
-            pending = seconds
+            pending = (m_end, seconds)
             cursor = m_end
             index += 1
         emit(cursor, end, character_id)
@@ -147,7 +211,7 @@ def plan_pause_gaps(document, triples: list) -> dict:
     from `plan_auto_split_clips`'s triples (which have the markers carved
     out already). The caller hands each as `gap_before_s` to the
     `AssignCharacterCommand` that creates that clip."""
-    return _carve_pauses(document.text, triples)[1]
+    return _carve_pauses(document.text, triples, split_clips_by_edit(document)[0])[1]
 
 
 def plan_tag_fx(document, triples: list) -> dict:
@@ -172,12 +236,14 @@ def plan_tag_overrides(document, triples: list) -> dict:
     (the later paragraphs follow it in order). The caller merges each into
     the new clip's overrides."""
     out = {}
+    unchanged = split_clips_by_edit(document)[0]
     for span in find_character_fx_spans(document.text):
         overrides, _problems = tag_overrides(span.options)
         if not overrides:
             continue
         inside = [start for start, _end, _character_id in triples if span.start <= start < span.end]
-        if inside:
+        # An unchanged clip that starts the line has them already.
+        if inside and not any(span.start <= start < min(inside) for start, _end, _clip in unchanged):
             out[min(inside)] = overrides
     return out
 
@@ -193,23 +259,106 @@ def plan_tag_option_warnings(document) -> list:
     return seen
 
 
-def auto_split_commands(document, triples: list, known_fx) -> tuple:
-    """`(commands, missing_fx)`: one `AssignCharacterCommand` per triple of
-    `plan_auto_split_clips`, in order, each carrying the pause before it, its
-    tag's FX and its tag's options. An FX name that isn't in `known_fx` is
-    left off its clip and listed in `missing_fx`, sorted."""
+def _assign(start, end, character_id, gap=None, overrides=None, fx_override=None):
+    from kokoro_gui.daw.models import CLIP_GAP
     from kokoro_gui.daw.undo import AssignCharacterCommand
 
+    fields = {} if gap is None else {"gap_before_s": gap}
+    if fx_override is not None:
+        fields["fx_override"] = fx_override
+    return AssignCharacterCommand(start, end, character_id, clip_fields=fields or None, clip_overrides=overrides or None,
+                                  clip_extra=None if gap is None else {CLIP_GAP: gap})
+
+
+def _gap_commands(clip, gap) -> list:
+    """Gives a clip that stays the pause before it, unless its gap was set by
+    hand."""
+    from kokoro_gui.daw.models import CLIP_GAP
+    from kokoro_gui.daw.undo import SetFieldCommand
+
+    if gap is None or gap == clip.gap_before_s or clip.gap_before_s not in (None, clip.extra.get(CLIP_GAP)):
+        return []
+    return [SetFieldCommand("clip", clip.id, "gap_before_s", gap),
+            SetFieldCommand("clip", clip.id, "extra", gap, key=CLIP_GAP)]
+
+
+def _edited_clip_commands(text, extent, clip, pieces, settings, gaps) -> list:
+    """What becomes of an edited clip: it keeps one stretch of its text, with
+    its settings and audio, and the others become clips. It keeps the stretch
+    it was made for (without a stamp, the text before the typed tag), else text the plan gives to nobody, else the first one
+    its character speaks. When every piece goes to someone else it is gone.
+    A new clip of the same character carries the old one's settings."""
+    from kokoro_gui.daw.models import _SLOT_KEYS, CLIP_STAMP, text_stamp
+    from kokoro_gui.daw.undo import SetFieldCommand, TrimClipCommand
+
+    stretches = list(pieces)
+    cursor = extent[0]
+    for start, end in [(s, e) for s, e, _cid in pieces] + [(extent[1], extent[1])]:
+        if _has_words(text[cursor:start]):
+            stretches.append((*_without_blank_lines(text, cursor, start), None))
+        cursor = end
+    stretches.sort(key=lambda s: s[0])
+    stamp = clip.extra.get(CLIP_STAMP)
+    if isinstance(stamp, str):
+        same_text = next((s for s in stretches if text_stamp(text[s[0]:s[1]]) == stamp), None)
+    else:
+        same_text = stretches[0]
+    keep = (same_text or next((s for s in stretches if s[2] is None), None)
+            or next((s for s in stretches if s[2] == clip.character_id), None))
+    commands = []
+    if keep is not None:
+        commands.append(TrimClipCommand(clip.id, keep[0], keep[1]))
+        if keep is not same_text:
+            commands.extend(SetFieldCommand("clip", clip.id, "overrides", value, key=key)
+                            for key, value in settings.get(keep[0], {}).items() if clip.overrides.get(key) != value)
+        commands.extend(_gap_commands(clip, gaps.get(keep[0])))
+    carried = {key: copy.deepcopy(value) for key, value in clip.overrides.items() if key not in _SLOT_KEYS}
+    for stretch in stretches:
+        if stretch is keep:
+            continue
+        start, end, character_id = stretch
+        own = character_id in (None, clip.character_id)
+        commands.append(_assign(start, end, clip.character_id if own else character_id, gaps.get(start),
+                                {**(carried if own else {}), **settings.get(start, {})},
+                                copy.deepcopy(clip.fx_override) if own else None))
+    return commands
+
+
+def auto_split_commands(document, triples: list, known_fx) -> tuple:
+    """`(commands, missing_fx)`: what makes the ranges of
+    `plan_auto_split_clips` into clips, in order, each carrying the pause
+    before it, its tag's FX and its tag's options. A range in an edited clip
+    goes through `_edited_clip_commands`, and an unchanged clip only gets the
+    pause a marker puts before it. An FX name that isn't in `known_fx` is left
+    off its clip and listed in `missing_fx`, sorted."""
+    text = document.text
+    unchanged, edited = split_clips_by_edit(document)
     gaps = plan_pause_gaps(document, triples)
     tag_fx = plan_tag_fx(document, triples)
     tag_options = plan_tag_overrides(document, triples)
+    settings = {}
+    for start, _end, _character_id in triples:
+        settings[start] = {"fx_preset": tag_fx[start]} if tag_fx.get(start) in known_fx else {}
+        settings[start].update(tag_options.get(start, {}))
+
     commands = []
-    for start, end, character_id in triples:
-        fields = {"gap_before_s": gaps[start]} if start in gaps else None
-        overrides = {"fx_preset": tag_fx[start]} if tag_fx.get(start) in known_fx else {}
-        overrides.update(tag_options.get(start, {}))
-        commands.append(AssignCharacterCommand(start, end, character_id, clip_fields=fields,
-                                               clip_overrides=overrides or None))
+    if unchanged:
+        ends = [(m_end, seconds) for _m_start, m_end, seconds in find_pause_markers(text)]
+        for start, _end, clip in unchanged:
+            index = bisect_right(ends, (start, float("inf"))) - 1
+            if index >= 0 and not text[ends[index][0]:start].strip():
+                commands.extend(_gap_commands(clip, ends[index][1]))
+    inside: dict = {}
+    starts = [start for start, _end, _clip in edited]
+    for triple in triples:
+        at = bisect_right(starts, triple[0]) - 1
+        if at >= 0 and triple[0] < edited[at][1]:
+            inside.setdefault(at, []).append(triple)
+        else:
+            commands.append(_assign(*triple, gaps.get(triple[0]), settings[triple[0]]))
+    for at, pieces in inside.items():
+        start, end, clip = edited[at]
+        commands.extend(_edited_clip_commands(text, (start, end), clip, pieces, settings, gaps))
     return commands, sorted({name for name in tag_fx.values() if name not in known_fx})
 
 
@@ -232,6 +381,10 @@ def _paragraph_ranges(text: str, base_offset: int) -> list:
     return ranges
 
 
+def _is_blank(text: str, start: int, end: int) -> bool:
+    return start >= end or not text[start:end].strip()
+
+
 def _untagged_gaps(text: str, covered: list) -> list:
     """The complement of `covered` (a list of `(start, end)` ranges, already
     in ascending offset order since `find_character_fx_spans` returns
@@ -251,7 +404,11 @@ def plan_auto_split_clips(document, split_by_paragraph: bool, fallback_character
     """`fallback_character_id` speaks the untagged text; without it, only a
     document with exactly one character has its untagged text planned. With
     it, text around a subproject's or a music bed's line is planned too
-    (`_carve_placeholders`) instead of the whole range being dropped.
+    instead of the whole range being dropped.
+
+    Clips that are there already count (grill PG36): the text of an unchanged
+    one is never planned, and a range is cut where an edited one starts or
+    ends (`split_clips_by_edit`).
 
     Returns `(triples, unmatched_span_names)`:
 
@@ -263,6 +420,7 @@ def plan_auto_split_clips(document, split_by_paragraph: bool, fallback_character
     """
     text = document.text
     spans = find_character_fx_spans(text)
+    unchanged, edited = split_clips_by_edit(document)
 
     triples = []
     unmatched = []
@@ -272,7 +430,8 @@ def plan_auto_split_clips(document, split_by_paragraph: bool, fallback_character
         covered.append((span.start, span.end))
         character = document.get_character_by_name(span.speaker_name)
         if character is None:
-            unmatched.append(span.speaker_name)
+            if not any(start <= span.start and _is_blank(text, end, span.end) for start, end, _clip in unchanged):
+                unmatched.append(span.speaker_name)
             continue
 
         if split_by_paragraph:
@@ -292,10 +451,13 @@ def plan_auto_split_clips(document, split_by_paragraph: bool, fallback_character
             elif text[gap_start:gap_end].strip():
                 triples.append((gap_start, gap_end, narrator_id))
 
+    triples.sort(key=lambda t: t[0])
+    blocked = [(start, end) for start, end, _clip in unchanged]
     if fallback_character_id is not None:
-        triples = _carve_placeholders(document, triples)
+        blocked.extend(_placeholder_ranges(document))
+    triples = _cut_ranges(text, triples, blocked, [(start, end) for start, end, _clip in edited],
+                          drop_wordless=fallback_character_id is not None)
     # A subproject's placeholder line is never retagged.
     triples = [t for t in triples if not document.overlaps_nested(t[0], t[1])]
-    triples.sort(key=lambda t: t[0])
-    triples, _gaps = _carve_pauses(text, triples)
+    triples, _gaps = _carve_pauses(text, triples, unchanged)
     return triples, unmatched

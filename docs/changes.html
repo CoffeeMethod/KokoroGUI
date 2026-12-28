@@ -169,6 +169,10 @@
             <p>An imported book chapter, or a credits subproject, has text but no clips until someone is assigned to it. Generate used to make 0.4 s of silence for it and mark it finished. It now runs Auto-split on the subproject first. Tagged lines go to their characters, and the rest goes to the project's first character. One undo inside the subproject takes that back. A subproject that got silence from an earlier version shows as stale, so Generate it again.</p>
           </li>
           <li>
+            <h4>Running Auto-split again keeps your clips</h4>
+            <p>A second Auto-split used to make every clip again, so a speed of 1.3 went back to 1.0 and a recording could go to the last tagged speaker. A clip whose text hasn't changed now keeps its audio, settings and speaker. Only new or edited text is split. If you change a tag's name, that line goes to the new speaker. For this, a clip remembers a short hash of the text it was made for in the <code>.tbaw</code>. Older versions ignore it, and older projects open as before.</p>
+          </li>
+          <li>
             <h4>Whisper works on Python 3.12 and later</h4>
             <p>Auto-Transcribe, Proof, importing a recording as text and cloning from a recording failed there with <code>open() got an unexpected keyword argument 'metadata_errors'</code>. A newer <code>av</code> package had dropped something Whisper's package still uses. The requirements now keep <code>av</code> below 19, so run <code>pip install -r requirements.txt</code> again.</p>
           </li>

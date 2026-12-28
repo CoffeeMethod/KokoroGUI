@@ -4391,7 +4391,8 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         `[Speaker:FX]:`-tagged span (and, with "Split by paragraph" on,
         each span's paragraphs) into clips, then batch-generates them. A
         tag's FX name becomes the clip's `overrides["fx_preset"]` when that
-        preset exists (grill TE12). While a generate runs the new clips join
+        preset exists (grill TE12). Clips whose text hasn't changed since they
+        were made stay as they are (grill PG36). While a generate runs the new clips join
         its queue."""
         if self.generate_blocked():
             QMessageBox.warning(self, tr("Busy"), tr("Finish or cancel the current job before auto-splitting."))
@@ -4408,7 +4409,7 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
                 tr("No character found for: {names}. Those blocks were skipped.", names=names),
             )
 
-        if not triples:
+        if not triples and all(clip.has_placeholder for clip in self.document.clips):
             QMessageBox.information(self, tr("Nothing to split"), tr("No taggable text found to auto-split."))
             return
 
@@ -4428,6 +4429,8 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         self.refresh_timeline()
         if option_warnings:
             self.set_status(" ".join(option_warnings), "warning")
+        elif not self.document.dirty_clips():
+            self.set_status(tr("All clips are already generated."))
 
         self.timeline_dock.generate_dirty_clips_requested()
 
