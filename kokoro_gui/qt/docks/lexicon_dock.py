@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDockWidget, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QCheckBox, QComboBox, QDockWidget, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMessageBox, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -89,29 +89,32 @@ class LexiconDock(QDockWidget):
         order_row.addStretch(1)
         layout.addLayout(order_row)
 
-        add_row = QHBoxLayout()
-        add_row.addWidget(QLabel(tr("Find:")))
+        # Stacked, not one row: a translated row is wider than the dock.
+        add_form = QGridLayout()
+        add_form.addWidget(QLabel(tr("Find:")), 0, 0)
         self.orig_edit = QLineEdit()
         self.orig_edit.setToolTip(tr("The text to look for."))
-        add_row.addWidget(self.orig_edit)
-        add_row.addWidget(QLabel(tr("Replace:")))
+        add_form.addWidget(self.orig_edit, 0, 1)
+        add_form.addWidget(QLabel(tr("Replace:")), 1, 0)
         self.replace_edit = QLineEdit()
         self.replace_edit.setToolTip(tr("What the engine reads instead."))
-        add_row.addWidget(self.replace_edit)
+        add_form.addWidget(self.replace_edit, 1, 1)
+        layout.addLayout(add_form)
+
         self.mode_combo = QComboBox()
         self.mode_combo.setToolTip(tr("Exact text matches anywhere. Whole word skips parts of longer words. "
                                       "Pattern is a regular expression."))
         for label, mode in MODE_CHOICES:
             self.mode_combo.addItem(tr(label), mode)
-        add_row.addWidget(self.mode_combo)
+        layout.addWidget(self.mode_combo, 0, Qt.AlignmentFlag.AlignLeft)
         self.case_check = QCheckBox(tr("Match case"))
         self.case_check.setToolTip(tr("Tell capital and small letters apart."))
-        add_row.addWidget(self.case_check)
+        layout.addWidget(self.case_check)
+
         add_btn = QPushButton(tr("Add Rule"))
         add_btn.setToolTip(tr("Add this rule to the end of the list."))
         add_btn.clicked.connect(self.add_rule)
-        add_row.addWidget(add_btn)
-        layout.addLayout(add_row)
+        layout.addWidget(add_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.harvest_button = QPushButton(tr("Find words to check..."))
         self.harvest_button.setToolTip(tr("List the names, acronyms, numbers and unknown words in the transcript "

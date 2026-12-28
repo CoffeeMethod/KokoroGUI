@@ -205,3 +205,12 @@ def test_a_live_preview_writes_nothing_into_the_voice_store(qt_app, fake_pipelin
         saved.assert_not_called()
     finally:
         engine.worker.stop()
+
+
+def test_playing_clears_after_the_clip(qt_app, qtbot, pending, monkeypatch):
+    monkeypatch.setattr(playback, "duration_s", lambda _path: 0.05)
+    dock = qt_app.mixing_dock
+    dock.live_check.setChecked(True)
+    pending[0].set_result((True, ""))
+    assert dock.mix_status_label.text() == "Playing preview..."
+    qtbot.waitUntil(lambda: dock.mix_status_label.text() == "")

@@ -1,8 +1,10 @@
 """Options > Storage... and the cache trim (kokoro_gui/qt/storage_dialog.py,
 plan 37). Everything runs in the tmp dir the qt_app fixture changes into."""
 import os
+import threading
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from kokoro_gui.engine import cache_admin, runtime
@@ -224,3 +226,71 @@ def test_about_shows_the_cache_size(qt_app, stored):
     from kokoro_gui.qt import about_dialog
 
     assert "Generated audio cache: 2 files, 300 B" in about_dialog.about_text("config_qt.json")
+
+
+# -- one click on Clear --------------------------------------------------------------
+
+
+def _type_limit(qtbot, dialog, text):
+    """Types into the size box and leaves the focus there."""
+    dialog.show()
+    dialog.activateWindow()
+    dialog.limit_spin.setFocus()
+    qtbot.waitUntil(dialog.limit_spin.hasFocus)
+    dialog.limit_spin.selectAll()
+    qtbot.keyClicks(dialog.limit_spin, text)
+
+
+def _click_clear(qtbot, dialog, key="segments"):
+    button = dialog.clear_buttons[key]
+    assert button.isEnabled()
+    # A real click takes the focus on the way down, which ends the edit.
+    button.setFocus(Qt.FocusReason.MouseFocusReason)
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+
+
+@pytest.mark.parametrize("typed", [None, "1"])
+def test_one_click_on_clear_works_from_the_size_box(qtbot, dialog, stored, monkeypatch, typed):
+    _write(stored["seg_a"], MIB, mtime=1000)
+    _write(stored["seg_b"], MIB, mtime=2000)
+    dialog.refresh()
+    dialog.wait_idle()
+    asked = _answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    _type_limit(qtbot, dialog, typed or "2048")
+
+    _click_clear(qtbot, dialog)
+    dialog.wait_idle()
+
+    assert len(asked) == 1
+    # With a new limit the trim ran first, and the question has the size after it.
+    assert ("1 file, 1.0 MB" if typed else "2 files, 2.0 MB") in asked[0][1]
+    assert not os.path.exists(stored["seg_a"]) and not os.path.exists(stored["seg_b"])
+
+
+def test_clear_waits_for_a_running_measure(qtbot, dialog, stored, monkeypatch):
+    release = threading.Event()
+    asked = _answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    dialog._start("measure", lambda: release.wait(5) and dialog._usage)
+    dialog.show()
+
+    _click_clear(qtbot, dialog)
+    assert asked == []
+    release.set()
+    dialog.wait_idle()
+
+    assert len(asked) == 1
+    assert not os.path.exists(stored["seg_a"])
+
+
+def test_an_unchanged_limit_does_not_trim_again(dialog, stored):
+    dialog.apply_limit()
+    assert not dialog.is_working()
+
+
+def test_enter_in_the_size_box_presses_no_button(qtbot, dialog, monkeypatch):
+    asked = _answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    _type_limit(qtbot, dialog, "4096")
+    qtbot.keyClick(dialog.limit_spin, Qt.Key.Key_Return)
+    dialog.wait_idle()
+    assert asked == []
+    assert dialog.isVisible()

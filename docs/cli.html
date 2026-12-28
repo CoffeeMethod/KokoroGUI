@@ -123,7 +123,7 @@ python -m kokoro_gui.headless render episode.md --cast Sam=am_adam --cast Ann=af
             <tr><td><code>say</code></td><td>Speaks a short text into one WAV. No project.</td></tr>
             <tr><td><code>render</code></td><td>Renders a script into a <code>.tbaw</code> project and a WAV mixdown.</td></tr>
             <tr><td><code>play</code></td><td>Plays an audio file, or a part of it with <code>--start</code> and <code>--end</code> in seconds.</td></tr>
-            <tr><td><code>stop</code></td><td>Stops the detached player (see <a class="link" href="#playback">Playback</a>).</td></tr>
+            <tr><td><code>stop</code></td><td>Stops the detached players (see <a class="link" href="#playback">Playback</a>).</td></tr>
           </tbody>
         </table>
       </div>
@@ -263,7 +263,7 @@ This is a second paragraph, so it's a second clip.
       <div class="prose reveal">
         <h2><span class="idx">06 · Playback</span>After, or while it's being made</h2>
         <p><code>--play after</code> plays the finished file. <code>--play stream</code> starts as soon as the first piece is ready and works with every engine. <code>say</code> streams in pieces of about 15 words, <code>render</code> a clip at a time with its pauses. An engine slower than speech leaves a silence while the next piece is made, and a line with an overlap plays after the one before it. The mixdown has the overlap.</p>
-        <p>A command waits until playback ends. <code>--detach</code> starts it as a process of its own instead, prints that process's id and returns at once. Only one detached player runs at a time: a second one waits, or with <code>--interrupt</code> stops the first. <code>stop</code> ends it. What a detached command would have printed goes to <code>audio_output/headless/player.log</code>.</p>
+        <p>A command waits until playback ends. <code>--detach</code> starts it as a process of its own instead, prints that process's id and returns at once. Only one detached player runs at a time: a second one waits, or with <code>--interrupt</code> stops the others. <code>stop</code> ends every detached player, also one that is waiting or still starting. What a detached command would have printed goes to <code>audio_output/headless/player.log</code>.</p>
       </div>
     </div>
   </section>

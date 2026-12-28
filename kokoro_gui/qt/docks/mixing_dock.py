@@ -72,6 +72,9 @@ class MixingDock(QDockWidget):
         self._live_timer.setSingleShot(True)
         self._live_timer.setInterval(LIVE_DEBOUNCE_MS)
         self._live_timer.timeout.connect(self._run_live)
+        self._played_timer = QTimer(self)  # clears "Playing preview..." when the sound ends
+        self._played_timer.setSingleShot(True)
+        self._played_timer.timeout.connect(self._clear_playing_status)
         self.previewFinished.connect(self._on_preview_finished)
         self.mixFinished.connect(self._on_mix_finished)
 
@@ -149,7 +152,7 @@ class MixingDock(QDockWidget):
         prev_row.addWidget(self.preview_lang_combo)
         preview_btn = QPushButton(tr("\U0001F50A Preview"))
         preview_btn.setToolTip(tr("Hear the mix without saving it."))
-        preview_btn.clicked.connect(self.preview_mix)
+        preview_btn.clicked.connect(lambda _checked=False: self.preview_mix())
         prev_row.addWidget(preview_btn)
         self.live_check = QCheckBox(tr("Live"))
         self.live_check.setToolTip(tr("Preview again when you let go of the slider or change a voice, "
@@ -390,8 +393,13 @@ class MixingDock(QDockWidget):
             self.mix_status_label.setText(tr("Playing preview..."))
             playback.stop()
             playback.play(path)
+            self._played_timer.start(int(playback.duration_s(path) * 1000))
         else:
             self.mix_status_label.setText(tr("Preview failed: {error}", error=err))
+
+    def _clear_playing_status(self) -> None:
+        if self.mix_status_label.text() == tr("Playing preview..."):
+            self.mix_status_label.clear()
 
     def mix_voice_action(self) -> None:
         v1 = self.voice_a_combo.currentText()

@@ -36,6 +36,23 @@ def test_a_lock_holds_nothing_but_exact_versions(lock):
     assert sum(len(found) for found in update_deps.pins(lines).values()) == len(lines)
 
 
+def test_the_lock_keeps_av_below_19():
+    """av 19 dropped `av.open`'s `metadata_errors`, and faster-whisper 1.2.1 still passes it."""
+    assert update_deps.LIMITS["av"] == "<19"
+    versions = update_deps.pins(update_deps.read(update_deps.LOCK))["av"]
+    assert versions and all(int(version[2:].split(".")[0]) < 19 for version in versions)
+
+
+def test_whisper_can_open_a_file_with_the_installed_av(tmp_path):
+    """The call that broke, on whatever versions this environment has."""
+    import numpy as np
+    import soundfile as sf
+
+    audio = pytest.importorskip("faster_whisper.audio")
+    sf.write(tmp_path / "a.wav", np.zeros(1600), 16000)
+    assert len(audio.decode_audio(str(tmp_path / "a.wav"))) == 1600
+
+
 def test_the_two_locks_agree_except_where_luxtts_cannot():
     # Versions only: the markers depend on what else each lock holds.
     main, luxtts = ({name: {version.split(";")[0].strip() for version in found}

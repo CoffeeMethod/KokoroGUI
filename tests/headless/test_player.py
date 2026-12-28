@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.headless import paths
+from kokoro_gui.headless import paths, ticket as tickets
 from kokoro_gui.headless.errors import HeadlessError
 from kokoro_gui.headless.player import (
     PLAYBACK_ENV, Playback, Player, PlayerLock, check_mode, playback_reason, player_running, stop_detached,
@@ -272,22 +272,130 @@ def test_abort_drops_only_its_own(device, player):
 # -- detached players ---------------------------------------------------------------------
 
 
+def left_behind():
+    return sorted(os.listdir(paths.renders_root()))
+
+
 def test_the_lock_and_the_stop_file():
     root = paths.renders_root()
     assert not player_running() and stop_detached() is False and not os.path.exists(root)
     with PlayerLock() as lock:
         assert player_running() and not lock.stop_requested()
-        assert stop_detached(timeout_s=0.1) is False  # it doesn't answer
-        assert not lock.stop_requested()
-    assert not player_running() and sorted(os.listdir(root)) == ["player.lock"]
+        assert stop_detached() is True and lock.stop_requested()  # silent, so there is nothing to wait for
+    assert not player_running() and left_behind() == ["player.lock"] and stop_detached() is False
 
 
-def test_a_stop_meant_for_a_player_that_died_is_forgotten():
-    PlayerLock().acquire().release()
-    with open(os.path.join(paths.renders_root(), "player.stop"), "w"):
-        pass
+def test_a_sound_that_goes_on_is_not_reported_as_stopped(device, player):
+    device.hold = True
+    with PlayerLock():
+        item = player.enqueue("a")
+        assert device.started.wait(5)
+        assert stop_detached(timeout_s=0.1) is False  # nobody polls the stop file here
+        device.ended.set()
+        assert item.done.wait(5) and stop_detached() is True
+
+
+def test_stop_waits_until_the_sound_has_ended(device, player):
+    device.hold = True
     with PlayerLock() as lock:
-        assert not lock.stop_requested()
+        item = player.enqueue("a")
+        assert device.started.wait(5)
+        thread = threading.Thread(target=player.wait, kwargs={"cancel": lock.stop_requested})
+        thread.start()
+        assert stop_detached() is True and device.ended.is_set()
+        thread.join()
+        assert item.done.is_set() and not item.played
+
+
+def test_a_player_that_was_asked_to_stop_starts_no_sound(device, player):
+    with PlayerLock() as lock:
+        assert player.enqueue("a").done.wait(5)
+        assert stop_detached() is True and lock.stop_requested()
+        second = player.enqueue("b")
+        assert second.done.wait(5) and second.dropped and not second.played
+    assert device.played == ["a"]
+    assert player.enqueue("c").done.wait(5) and device.played == ["a", "c"]  # no longer detached
+
+
+def test_a_stop_before_the_child_has_started():
+    """`--detach` has returned, and the child hasn't opened its ticket yet."""
+    ticket = tickets.Ticket.create(paths.renders_root())
+    assert stop_detached() is True
+    assert ticket.claim() is False and left_behind() == [] and stop_detached() is False
+
+
+def test_a_stop_while_the_child_imports():
+    """It has its ticket and not the lock."""
+    ticket = tickets.Ticket.create(paths.renders_root())
+    assert ticket.claim() and not player_running()
+    assert stop_detached() is True
+    with pytest.raises(HeadlessError) as caught:
+        PlayerLock(ticket=ticket).acquire()
+    assert caught.value.code == "interrupted" and not player_running() and left_behind() == ["player.lock"]
+
+
+def test_stop_reaches_every_player_that_waits():
+    with PlayerLock() as first:
+        waiting = tickets.Ticket.create(paths.renders_root())
+        assert waiting.claim() and stop_detached() is True and first.stop_requested()
+        with pytest.raises(HeadlessError):  # though the first one still has the lock
+            PlayerLock(ticket=waiting).acquire()
+        later = tickets.Ticket.create(paths.renders_root())
+        assert later.claim() and not later.stop_requested()
+        later.release()
+    assert left_behind() == ["player.lock"]
+
+
+def test_a_dead_player_is_not_reported_and_its_files_go():
+    root = paths.renders_root()
+    dead = tickets.Ticket.create(root)
+    assert dead.claim()
+    dead._handle.close()  # as when its process is killed
+    open(dead.path.replace(".ticket", ".stop"), "w").close()
+    assert stop_detached() is False
+    tickets.sweep(root)
+    assert left_behind() == []
+
+
+def test_a_child_that_never_came_is_not_reported():
+    ticket = tickets.Ticket.create(paths.renders_root())
+    old = time.time() - tickets.UNCLAIMED_S - 1
+    os.utime(ticket.path, (old, old))
+    assert stop_detached() is False and left_behind() == []
+
+
+def test_a_sweep_leaves_a_child_that_is_starting():
+    root = paths.renders_root()
+    starting, running = tickets.Ticket.create(root), tickets.Ticket.create(root)
+    assert running.claim()
+    tickets.sweep(root)
+    assert starting.claim() and not starting.stop_requested()
+    starting.release()
+    running.release()
+
+
+def test_a_claim_outlasts_someone_looking_at_the_ticket():
+    ticket = tickets.Ticket.create(paths.renders_root())
+    with open(ticket.path, "r+b", buffering=0) as handle:
+        assert tickets._lock(handle)
+        claimed = []
+        thread = threading.Thread(target=lambda: claimed.append(ticket.claim()))
+        thread.start()
+        time.sleep(tickets.POLL_S * 2)
+        assert claimed == []
+    thread.join()
+    assert claimed == [True]
+    ticket.release()
+
+
+def test_only_its_own_files_are_touched():
+    root = paths.renders_root()
+    os.makedirs(root)
+    for name in ("player.log", "player-notes.ticket", "book.stop"):
+        open(os.path.join(root, name), "w").close()
+    assert stop_detached() is False
+    tickets.sweep(root)
+    assert left_behind() == ["book.stop", "player-notes.ticket", "player.log"]
 
 
 def test_a_second_player_waits_for_the_first():

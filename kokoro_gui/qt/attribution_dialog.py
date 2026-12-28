@@ -94,6 +94,9 @@ class AttributionDialog(QDialog):
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply
                                         | QDialogButtonBox.StandardButton.Cancel, self)
         self.apply_button = self.buttons.button(QDialogButtonBox.StandardButton.Apply)
+        # Enter would otherwise press Cancel and throw the review away.
+        for button in self.buttons.buttons():
+            button.setAutoDefault(False)
         self.apply_button.clicked.connect(self.apply)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)

@@ -15,7 +15,7 @@ import pytest
 import soundfile as sf
 
 from kokoro_gui.engine import text_extraction
-from kokoro_gui.headless import cli, stdio
+from kokoro_gui.headless import cli, paths, stdio, ticket as tickets
 from kokoro_gui.headless.errors import HeadlessError
 from kokoro_gui.headless.inputs import default_engine, load_settings, read_script
 from kokoro_gui.headless.player import PLAYBACK_ENV, PlayerLock, player_running
@@ -160,6 +160,15 @@ def test_a_python_warning_is_a_warning_event(fake, run):
     assert {"event": "warning", "message": "UserWarning: No GPU."} in events(err)
     assert run("say", "Hello.", "--engine", "fake", "--quiet")[2] == ""
     assert warnings.showwarning is before
+
+
+def test_a_hugging_face_warning_is_a_warning_event(fake, run):
+    hub = logging.getLogger("huggingface_hub.utils._http")
+    fake.speak = lambda text: hub.warning("Warning: You are sending unauthenticated requests.")
+    _code, _out, err = run("say", "Hello.", "--engine", "fake")
+    assert {"event": "warning", "message": "You are sending unauthenticated requests."} in events(err)
+    assert run("say", "Hello.", "--engine", "fake", "--quiet")[2] == ""
+    assert not hub.filters
 
 
 def test_torchs_note_on_a_mac_stays_off_stderr(run, caplog):
@@ -543,6 +552,63 @@ def test_a_detached_command_holds_the_lock_and_stops_when_asked(fake, run, headl
     assert not player_running()
 
 
+class Child:
+    """What `Popen` returns. `argv` and `env` are what it was started with."""
+
+    def __init__(self, argv, env=None, **_kwargs):
+        self.argv, self.env, self.pid = argv, env, 4321
+
+
+@pytest.fixture
+def children(monkeypatch):
+    started = []
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: started.append(Child(*a, **k)) or started[-1])
+    return started
+
+
+def test_stop_works_from_the_moment_detach_returns(tone, run, children, monkeypatch):
+    assert run("play", tone, "--detach") == (0, "4321\n", "")
+    assert run("stop", "--json")[1] == '{"stopped": true}\n'
+    monkeypatch.setenv(tickets.TICKET_ENV, children[0].env[tickets.TICKET_ENV])
+    assert tickets.claim_from_env() is False  # the child ends here
+    assert tickets.TICKET_ENV not in os.environ and run("stop", "--json")[1] == '{"stopped": false}\n'
+
+
+def test_a_detached_interrupt_stops_the_others_and_not_a_later_one(tone, run, children):
+    run("play", tone, "--detach")
+    run("play", tone, "--detach", "--interrupt")
+    run("play", tone, "--detach")
+    first, second, third = (tickets.Ticket(c.env[tickets.TICKET_ENV]) for c in children)
+    assert [first.claim(), second.claim(), third.claim()] == [False, True, True]
+    tickets.mine = second
+    try:
+        assert run("play", tone, "--detached", "--interrupt")[:2] == (0, "played\n")
+    finally:
+        tickets.mine = None
+    assert not third.stop_requested()
+    third.release()
+
+
+def test_a_child_that_cannot_start_leaves_no_ticket(tone, run, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise OSError("no process")
+
+    monkeypatch.setattr(cli.subprocess, "Popen", fail)
+    with pytest.raises(OSError):
+        run("play", tone, "--detach")
+    assert os.listdir(paths.renders_root()) == ["player.log"]
+
+
+def test_a_stop_while_the_model_loads_ends_the_child_without_sound(fake, run, headless_env):
+    def load():
+        assert tickets.stop_all(paths.renders_root(), 5) is True
+
+    fake.load = load
+    code, out, _err = run("say", "Hello.", "--engine", "fake", "--play", "after", "--detached", "--json")
+    assert code == 130 and json.loads(out)["error"] == "interrupted"
+    assert headless_env.play.call_count == 0 and os.listdir(paths.renders_root()) == ["player.lock"]
+
+
 # -- a real process ----------------------------------------------------------------------------------------------
 
 
@@ -577,6 +643,21 @@ def test_a_detached_process_outlives_its_parent(tmp_path):
         time.sleep(0.1)
     assert plain_lines(log.read_text()) == [] and json.loads(log.read_text())["reason"] == "disabled"
     assert files_under(tmp_path / "out") == ["Book.tbaw", "Book.wav"]
+
+
+def test_stop_right_after_a_real_detach(tmp_path):
+    sf.write(tmp_path / "t.wav", np.zeros(24000), 24000)
+    done = subprocess.run([sys.executable, "-m", "kokoro_gui.headless", "play", "t.wav", "--detach"], capture_output=True,
+                          cwd=tmp_path, env=environment(), timeout=120)
+    assert done.returncode == 0, done.stderr
+    root = tmp_path / "audio_output" / "headless"
+    assert tickets.stop_all(str(root), 5) is True
+    deadline = time.monotonic() + 120
+    while [n for n in os.listdir(root) if n.startswith("player-")] and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert set(os.listdir(root)) <= {"player.lock", "player.log"}
+    # Nothing when it was stopped before it began, else this error. Never "not played: disabled".
+    assert (root / "player.log").read_text().strip() in ("", "stopped before it played anything")
 
 
 def test_a_waiting_child_has_already_read_its_text(tmp_path):

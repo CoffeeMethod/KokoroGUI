@@ -162,6 +162,9 @@ class GuideTakePanel(QDialog):
         self.stop_btn = QPushButton(tr("Stop"))
         self.stop_btn.setToolTip(tr("Stop and keep the take."))
         self.stop_btn.setEnabled(False)
+        # Enter in the input or pre-roll box must not start the microphone.
+        self.record_btn.setAutoDefault(False)
+        self.stop_btn.setAutoDefault(False)
         buttons.addWidget(self.record_btn)
         buttons.addWidget(self.stop_btn)
         layout.addLayout(buttons)

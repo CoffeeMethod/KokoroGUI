@@ -6,9 +6,9 @@ players apart.
 mock catches them. `stop(group)` drops one call's files and leaves the others.
 
 A detached player (grill PG29) holds `audio_output/headless/player.lock`, an OS
-lock that goes away with the process. Stopping one is a request, the file
-`player.stop` beside it, which the holder polls: no process id is stored and
-nothing is killed.
+lock that goes away with the process. Stopping one is a request, a file it
+polls, and `ticket.py` has the files: no process id is stored and nothing is
+killed.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from typing import Callable, Optional
 from kokoro_gui.engine import runtime
 from kokoro_gui.qt.project import ProjectLock, ProjectLockedError
 
-from . import paths
+from . import paths, ticket as tickets
 from .errors import HeadlessError
 
 log = logging.getLogger(__name__)
@@ -31,9 +31,11 @@ log = logging.getLogger(__name__)
 PLAYBACK_ENV = "KOKOROGUI_PLAYBACK"
 MODES = ("off", "after", "stream")
 LOCK_NAME = "player.lock"
-STOP_NAME = "player.stop"
 POLL_S = 0.02
 STOP_TIMEOUT_S = 5.0
+
+# The ticket of this process when it is a detached player. `Player` asks it before each sound.
+_detached: Optional[tickets.Ticket] = None
 
 
 def playback_reason() -> Optional[str]:
@@ -184,6 +186,18 @@ class Player:
         self._pause(item, item.gap_s)
         if item.dropped:
             return
+        ticket = _detached
+        if ticket is not None and not ticket.begin_sound():
+            item.dropped = True
+            return
+        try:
+            self._sound(item)
+        finally:
+            if ticket is not None:
+                ticket.end_sound()
+        item.played = not item.dropped
+
+    def _sound(self, item: Item) -> None:
         self._started_at = time.monotonic()
         if item.start_s is None and item.end_s is None:
             runtime.playback.play(item.path, blocking=True)
@@ -195,7 +209,6 @@ class Player:
             end = length if item.end_s is None else min(item.end_s, length)
             runtime.playback.play_range(item.path, start, end)
             self._pause(item, max(0.0, end - start))
-        item.played = not item.dropped
 
     def _work(self) -> None:
         while True:
@@ -284,36 +297,54 @@ class _Lock(ProjectLock):
 
 
 class PlayerLock:
-    """Held by a detached player for as long as it runs."""
+    """Held by a detached player for as long as it runs, together with its
+    ticket: the one its parent made, or one of its own."""
 
-    def __init__(self, root: Optional[str] = None):
+    def __init__(self, root: Optional[str] = None, ticket: Optional[tickets.Ticket] = None):
         self.root = root or paths.renders_root()
         self._lock = _Lock(self.root)
+        self._ticket = ticket
 
     def acquire(self, *, interrupt: bool = False, cancel: Optional[Callable[[], bool]] = None) -> "PlayerLock":
-        """Waits for the holder. `interrupt` asks it to stop first."""
-        asked = False
-        while True:
-            try:
-                self._lock.acquire()
-                break
-            except ProjectLockedError:
-                pass
-            if cancel is not None and cancel():
-                raise HeadlessError("interrupted", "cancelled while another player was running")
-            if interrupt and not asked:
-                _ask_to_stop(self.root)
-                asked = True
-            time.sleep(POLL_S)
-        _remove(os.path.join(self.root, STOP_NAME))  # meant for the one before
+        """Waits for the holder. `interrupt` asks every other player to stop
+        first. Raises `interrupted` when this one is asked to stop meanwhile."""
+        if self._ticket is None:
+            tickets.sweep(self.root)
+            self._ticket = tickets.Ticket.create(self.root)
+            self._ticket.claim()
+        try:
+            if interrupt:
+                tickets.ask_all_to_stop(self.root, but=self._ticket)
+            while not self._try():
+                if cancel is not None and cancel():
+                    raise HeadlessError("interrupted", "cancelled while another player was running")
+                if self.stop_requested():
+                    break
+                time.sleep(POLL_S)
+            if self.stop_requested():
+                raise HeadlessError("interrupted", "stopped before it played anything")
+        except BaseException:
+            self.release()
+            raise
+        _set_detached(self._ticket)
         return self
 
+    def _try(self) -> bool:
+        try:
+            self._lock.acquire()
+        except ProjectLockedError:
+            return False
+        return True
+
     def stop_requested(self) -> bool:
-        return os.path.exists(os.path.join(self.root, STOP_NAME))
+        return self._ticket is not None and self._ticket.stop_requested()
 
     def release(self) -> None:
-        if self._lock.held:
-            _remove(os.path.join(self.root, STOP_NAME))
+        ticket, self._ticket = self._ticket, None
+        if ticket is not None:
+            if _detached is ticket:
+                _set_detached(None)
+            ticket.release()
         self._lock.release()
 
     def __enter__(self) -> "PlayerLock":
@@ -323,9 +354,9 @@ class PlayerLock:
         self.release()
 
 
-def _ask_to_stop(root: str) -> None:
-    with open(os.path.join(root, STOP_NAME), "w", encoding="utf-8"):
-        pass
+def _set_detached(ticket: Optional[tickets.Ticket]) -> None:
+    global _detached
+    _detached = ticket
 
 
 def player_running(root: Optional[str] = None) -> bool:
@@ -342,16 +373,6 @@ def player_running(root: Optional[str] = None) -> bool:
 
 
 def stop_detached(root: Optional[str] = None, timeout_s: float = STOP_TIMEOUT_S) -> bool:
-    """Asks the detached player to stop and waits for it. False when there is
-    none, or when it doesn't answer in time."""
-    root = root or paths.renders_root()
-    if not player_running(root):
-        return False
-    _ask_to_stop(root)
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if not player_running(root):
-            return True
-        time.sleep(POLL_S)
-    _remove(os.path.join(root, STOP_NAME))
-    return False
+    """Stops every detached player, also one that is still starting, and waits
+    until none makes sound. False when there is none, or when one goes on."""
+    return tickets.stop_all(root or paths.renders_root(), timeout_s)

@@ -148,3 +148,38 @@ def test_an_engine_that_is_still_loading_leaves_the_button_usable(qt_app):
     assert dialog.preview_character() is False
     assert dialog.preview_btn.isEnabled()
     assert dialog.preview_status_label.text() == "Nothing to preview with yet."
+
+
+def test_playing_clears_when_the_clip_has_had_time_to_end(qt_app, qtbot, monkeypatch):
+    monkeypatch.setattr(playback, "duration_s", lambda _path: 0.05)
+    dialog = CharactersDialog(qt_app)
+    dialog.preview_character()
+    qt_app.previewFinished.emit(True, "x.wav")
+    assert dialog.preview_status_label.text() == "Playing preview."
+    assert qt_app.transport_dock.status_text() == "Playing preview..."
+
+    qtbot.waitUntil(lambda: dialog.preview_status_label.text() == "")
+    qtbot.waitUntil(lambda: qt_app.transport_dock.status_text() == "Ready")
+
+
+def test_the_end_of_a_preview_leaves_a_newer_status_alone(qt_app, qtbot, monkeypatch):
+    monkeypatch.setattr(playback, "duration_s", lambda _path: 0.05)
+    dialog = CharactersDialog(qt_app)
+    dialog.preview_character()
+    qt_app.previewFinished.emit(True, "x.wav")
+    dialog.preview_status_label.setText("Something else.")
+    qt_app.set_status("Saved.")
+
+    qtbot.wait(150)
+    assert dialog.preview_status_label.text() == "Something else."
+    assert qt_app.transport_dock.status_text() == "Saved."
+
+
+def test_duration_s_reads_the_file_and_is_zero_for_junk(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(12000, dtype="float32"), 24000)
+    assert playback.duration_s(str(wav)) == pytest.approx(0.5)
+    assert playback.duration_s(str(tmp_path / "missing.wav")) == 0.0

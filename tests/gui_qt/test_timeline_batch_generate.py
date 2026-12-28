@@ -112,7 +112,7 @@ def test_partial_batch_completion_populates_segments_for_succeeded_only_and_repo
     assert clip_b.segments == []  # failed clip's segments left untouched
 
     assert "Generated 1 of 2 clips (1 failed)" in qt_app.transport_dock.status_text()
-    assert "orange" in qt_app.transport_dock.progress_bar.styleSheet()
+    assert qt_app.transport_dock.progress_bar.property("kind") == "warning"
 
 
 def test_total_batch_failure_uses_error_styling(qt_app):
@@ -127,7 +127,7 @@ def test_total_batch_failure_uses_error_styling(qt_app):
 
     assert clip_a.segments == []
     assert clip_b.segments == []
-    assert "#ff5555" in qt_app.transport_dock.progress_bar.styleSheet()
+    assert qt_app.transport_dock.progress_bar.property("kind") == "error"
 
 
 def test_fully_successful_batch_calls_schedule_save_and_refresh_timeline_once(qt_app, monkeypatch):

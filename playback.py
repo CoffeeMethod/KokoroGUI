@@ -94,6 +94,15 @@ def play(path: str, blocking: bool = False) -> None:
         sd.wait()
 
 
+def duration_s(path: str) -> float:
+    """Length of an audio file in seconds, 0.0 if it can't be read. `play`
+    gives no end signal, so a "playing" label is cleared after this long."""
+    try:
+        return float(sf.info(path).duration)
+    except Exception:  # noqa: BLE001 - only a label depends on it
+        return 0.0
+
+
 def play_range(path: str, start_s: float, end_s: float) -> None:
     """Play `[start_s, end_s]` of an audio file without waiting (the Import
     Recording review dialog's per-line play buttons)."""

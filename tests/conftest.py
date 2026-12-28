@@ -48,6 +48,16 @@ def _verify_derived_state():
     revision.set_verify(False)
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _luxtts_registered():
+    """LuxTTS's packages are optional and CI doesn't have them. The tests give it a fake loader, so it is
+    registered either way."""
+    from kokoro_gui.engines import luxtts, registry
+
+    registry.register_engine("luxtts", luxtts.LuxTTSBackendAdapter,
+                             display_name=luxtts.LuxTTSBackendAdapter.display_name)
+
+
 @pytest.fixture
 def isolated_dirs(tmp_path, monkeypatch):
     """Redirect the shared storage dirs (`kokoro_gui/engine/runtime.py`) into

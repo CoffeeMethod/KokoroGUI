@@ -162,6 +162,36 @@
       </div>
 
       <div class="change-group reveal">
+        <h3>Fixes</h3>
+        <ul class="change-list">
+          <li>
+            <h4>A chapter with nobody assigned is spoken, not silent</h4>
+            <p>An imported book chapter, or a credits subproject, has text but no clips until someone is assigned to it. Generate used to make 0.4 s of silence for it and mark it finished. It now runs Auto-split on the subproject first. Tagged lines go to their characters, and the rest goes to the project's first character. One undo inside the subproject takes that back. A subproject that got silence from an earlier version shows as stale, so Generate it again.</p>
+          </li>
+          <li>
+            <h4>Whisper works on Python 3.12 and later</h4>
+            <p>Auto-Transcribe, Proof, importing a recording as text and cloning from a recording failed there with <code>open() got an unexpected keyword argument 'metadata_errors'</code>. A newer <code>av</code> package had dropped something Whisper's package still uses. The requirements now keep <code>av</code> below 19, so run <code>pip install -r requirements.txt</code> again.</p>
+          </li>
+          <li>
+            <h4>File &gt; New opens a new project</h4>
+            <p>File &gt; New and Ctrl+N opened the crash window instead.</p>
+          </li>
+          <li>
+            <h4>Enter no longer presses a button you didn't choose</h4>
+            <p>Enter in Edit &gt; Characters deleted the selected character. It now does nothing there.</p>
+          </li>
+          <li>
+            <h4>Text files from Notepad's ANSI setting import</h4>
+            <p>A <code>.txt</code> that isn't UTF-8 stopped with a codec error. Windows ANSI and UTF-16 files now import too. A file that isn't an EPUB, a PDF or text inside says so in plain words.</p>
+          </li>
+          <li>
+            <h4>Status messages are readable on the progress bar</h4>
+            <p>Green and blue text on the blue bar was close to invisible. Each message color now has enough contrast on the bar in both themes. "Playing preview" goes away when the sound ends.</p>
+          </li>
+        </ul>
+      </div>
+
+      <div class="change-group reveal">
         <h3>Command line and MCP</h3>
         <ul class="change-list">
           <li>
@@ -184,7 +214,7 @@
           </li>
           <li>
             <h4>Playback as it generates</h4>
-            <p><code>--play after</code> plays the finished file, and <code>--play stream</code> starts with the first piece, on every engine. <code>--detach</code> plays in a process of its own and returns at once. One detached player runs at a time, and <code>stop</code> or <code>--interrupt</code> ends it. <code>KOKOROGUI_PLAYBACK=off</code> plays nothing.</p>
+            <p><code>--play after</code> plays the finished file, and <code>--play stream</code> starts with the first piece, on every engine. <code>--detach</code> plays in a process of its own and returns at once. One detached player runs at a time, and <code>stop</code> or <code>--interrupt</code> ends them all, also one that is waiting or still starting. <code>KOKOROGUI_PLAYBACK=off</code> plays nothing.</p>
           </li>
           <li>
             <h4>An MCP server for AI agents</h4>

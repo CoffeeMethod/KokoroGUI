@@ -70,7 +70,7 @@ def format_for_path(path: str) -> str:
 
 def decode_bytes(data: bytes) -> str:
     """UTF-8 (a BOM is dropped), UTF-16 when it starts with a UTF-16 BOM,
-    else latin-1."""
+    else cp1252 (Windows "ANSI")."""
     if data.startswith(b"\xef\xbb\xbf"):
         return data[3:].decode("utf-8", errors="replace")
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -78,7 +78,7 @@ def decode_bytes(data: bytes) -> str:
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
-        return data.decode("latin-1")
+        return data.decode("cp1252", errors="replace")
 
 
 def read_text(path: str) -> str:

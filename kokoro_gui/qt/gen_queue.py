@@ -6,8 +6,9 @@ of starting it. `pump_queue` runs the queued items one at a time:
 - a "clips" item is one `TimelineDock.start_batch` over at most
   `genqueue.BATCH_CLIPS` stale clips, so its results land on the timeline and
   in the transcript when it ends;
-- a "subproject" item opens the child, generates its stale clips in batches of
-  the same size, then renders its mixdown (what `generate_subproject` did).
+- a "subproject" item opens the child, gives its text to characters when no
+  clip speaks it (grill PG35), generates its stale clips in batches of the same
+  size, then renders its mixdown (what `generate_subproject` did).
 
 The whole queue is one job to the rest of the window: `queue_active` holds the
 busy state from the first item to the last, and `set_ui_state(False)` from a
@@ -45,10 +46,12 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from kokoro_gui.daw import genqueue
+from kokoro_gui.daw.auto_split import has_unspoken_text
 from kokoro_gui.daw.genqueue import GenerationQueue, QueueItem
 from kokoro_gui.daw.lanes import text_ordered_clips
 from kokoro_gui.i18n import tr
 from kokoro_gui.qt import project as project_io
+from kokoro_gui.qt.subprojects import new_split_notes
 
 QUEUE_KEY = "queue"
 
@@ -65,6 +68,11 @@ class GenerationQueueMixin:
         self._queue_cancelled = False
         # item id -> `then(ok)` of a subproject item (`generate_subproject`).
         self._queue_then: dict = {}
+        # item id -> the nested clips inside its child that already had their
+        # turn before it, so one that failed isn't queued again forever.
+        self._queue_tried_nested: dict = {}
+        # What auto-splitting subprojects couldn't do (`take_split_notes`).
+        self._split_notes = new_split_notes()
         # This run's clip counts, for the final status line.
         self._queue_ok = 0
         self._queue_failed = 0
@@ -151,8 +159,8 @@ class GenerationQueueMixin:
         return sum(item.clip_count for item in items)
 
     def enqueue_subproject(self, clip, project=None, then=None, front: bool = False) -> QueueItem | None:
-        """Queues the nested `clip` (open the child, generate its stale clips,
-        render its mixdown). One already waiting is not added twice; `then(ok)`
+        """Queues the nested `clip` (open the child, auto-split text nobody
+        speaks, generate its stale clips, render its mixdown). One already waiting is not added twice; `then(ok)`
         replaces its callback."""
         project = project or self.project_for(clip)
         queue = self.generation_queue
@@ -265,6 +273,7 @@ class GenerationQueueMixin:
         self.generation_queue.drop_finished()
         waiting = {item.id for item in self.generation_queue.items}
         self._queue_tasks = {k: v for k, v in self._queue_tasks.items() if k in waiting}
+        self._queue_tried_nested = {k: v for k, v in self._queue_tried_nested.items() if k in waiting}
         self.queue_active = True
         self._queue_cancelled = False
         self._queue_ok = self._queue_failed = 0
@@ -354,6 +363,29 @@ class GenerationQueueMixin:
             if self._queue_cancelled or child is None:
                 _finished(False)
                 return
+            nested_stale = [c for c in child.document.nested_clips() if self.nested_state(c, child) == "stale"]
+            tried = self._queue_tried_nested.pop(item.id, set())
+            waiting = [c for c in nested_stale if c.id not in tried]
+            if waiting:
+                # Grandchildren first, then this child again.
+                queue = self.generation_queue
+                at = queue.first_queued_index()
+                for offset, grand in enumerate(waiting):
+                    queue.add(QueueItem(kind=genqueue.SUBPROJECT, project_id=child.project_id, clip_ids=[grand.id],
+                                        title=child.document.clip_text(grand) or "Subproject"), at + offset)
+                again = queue.add(QueueItem(kind=genqueue.SUBPROJECT, project_id=item.project_id,
+                                            clip_ids=list(item.clip_ids), title=item.title), at + len(waiting))
+                self._queue_tried_nested[again.id] = tried | {c.id for c in waiting}
+                then = self._queue_then.pop(item.id, None)
+                if then is not None:
+                    self._queue_then[again.id] = then
+                self._item_finished(item, [], [], True, run_then=False)
+                return
+            if has_unspoken_text(child.document) and not self.speak_unspoken_text(child):
+                # Later, so the subprojects queued after this one join the
+                # same run and its closing status line.
+                self._finish_later(item, ok=False)
+                return
             stale = [c for c in child.document.dirty_clips() if not c.is_nested
                      and not self.cannot_generate(c, child)]
             if stale:
@@ -366,22 +398,11 @@ class GenerationQueueMixin:
                 self._extra_for(item)[0] += len(entries)
                 self._queue_child_total, self._queue_child_done = len(entries), 0
                 batches = [i.clip_ids for i in genqueue.plan_items(child.project_id, entries, child.title())]
-                self._run_child_batches(item, child, batches, _finished)
+                # A grandchild that failed leaves this child stale.
+                self._run_child_batches(item, child, batches, lambda ok: _finished(ok and not nested_stale))
                 return
-            nested_stale = [c for c in child.document.nested_clips() if self.nested_state(c, child) == "stale"]
             if nested_stale:
-                # Grandchildren first, then this child again.
-                queue = self.generation_queue
-                at = queue.first_queued_index()
-                for offset, grand in enumerate(nested_stale):
-                    queue.add(QueueItem(kind=genqueue.SUBPROJECT, project_id=child.project_id, clip_ids=[grand.id],
-                                        title=child.document.clip_text(grand) or "Subproject"), at + offset)
-                again = queue.add(QueueItem(kind=genqueue.SUBPROJECT, project_id=item.project_id,
-                                            clip_ids=list(item.clip_ids), title=item.title), at + len(nested_stale))
-                then = self._queue_then.pop(item.id, None)
-                if then is not None:
-                    self._queue_then[again.id] = then
-                self._item_finished(item, [], [], True, run_then=False)
+                self._finish_later(item, ok=False)
                 return
             if not self.render_subproject(child, then=_finished):
                 _finished(False)
@@ -471,17 +492,26 @@ class GenerationQueueMixin:
             self._background_progress_shown = False
             self.transport_dock.set_progress(self.transport_dock.progress_bar.value(), "")
         self.set_ui_state(False)
+        message, kind = "", "info"
         if cancelled:
-            self.set_status(tr("Cancelled.") if not ok else tr("Cancelled after {ok} clip(s).", ok=ok), "warning")
+            message = tr("Cancelled.") if not ok else tr("Cancelled after {ok} clip(s).", ok=ok)
+            kind = "warning"
         elif self.queue_paused and queue.next_queued() is not None:
-            self.set_status(tr("Paused. {waiting} clip(s) still queued.", waiting=waiting), "info")
+            message = tr("Paused. {waiting} clip(s) still queued.", waiting=waiting)
         elif failed == 0 and ok:
-            self.set_status(tr("Generated {ok} clip(s).", ok=ok), "success")
+            message, kind = tr("Generated {ok} clip(s).", ok=ok), "success"
         elif ok == 0 and failed:
-            self.set_status(tr("Batch generation failed for all {failed} clip(s).", failed=failed), "error")
+            message, kind = tr("Batch generation failed for all {failed} clip(s).", failed=failed), "error"
         elif ok:
-            self.set_status(tr("Generated {ok} of {total} clips ({failed} failed)", ok=ok, total=ok + failed,
-                               failed=failed), "warning")
+            message = tr("Generated {ok} of {total} clips ({failed} failed)", ok=ok, total=ok + failed, failed=failed)
+            kind = "warning"
+        notes = self.take_split_notes()
+        if notes:
+            # Said at the end: each item writes over the status line.
+            message = f"{message} {notes}".strip()
+            kind = "error" if kind == "error" else "warning"
+        if message:
+            self.set_status(message, kind)
         self._notify_if_long_job()
         self._restore_deferred_queue()
 

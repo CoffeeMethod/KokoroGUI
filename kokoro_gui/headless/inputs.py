@@ -39,7 +39,7 @@ def read_script(path, *, guarded: bool = False) -> str:
     if not os.path.isfile(path):
         raise HeadlessError("bad_arguments", f"there is no script file {path}")
     try:
-        text = text_extraction.extract_text_from_file(path)
+        text = text_extraction.extract_text_from_file(path, utf8_only=True)
     except UnicodeDecodeError as e:
         raise HeadlessError("bad_arguments", "the script file isn't UTF-8 text") from e
     except (OSError, ValueError) as e:  # ExtractionLimitError is a ValueError
