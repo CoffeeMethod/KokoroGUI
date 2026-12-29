@@ -1,0 +1,65 @@
+name: Mirror to GitLab
+
+# GitLab holds a copy of this repository's branches and tags. GitHub is the
+# only place to push: whatever GitLab has that GitHub doesn't is removed.
+#
+# Needs one repository secret, GITLAB_TOKEN: a GitLab access token with the
+# write_repository scope, from an account or project role allowed to push to
+# the protected `main` there (Maintainer by default).
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+  # GitHub reads `delete` and `workflow_dispatch` from the default branch only,
+  # so these two start working once this file is on main.
+  delete:
+  workflow_dispatch:
+
+# The source is public and fetched without a login.
+permissions: {}
+
+# Every run copies everything, so a waiting run that a newer one replaces loses
+# nothing. A run that has started is left to finish its push.
+concurrency:
+  group: mirror-gitlab
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    # Forks have no token. Neither do runs Dependabot starts, and its branches
+    # go over with the next run.
+    if: github.repository == 'CoffeeMethod/KokoroGUI' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Push branches and tags to GitLab
+        shell: bash
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          SOURCE_URL: https://github.com/CoffeeMethod/KokoroGUI.git
+          MIRROR_URL: https://gitlab.com/coffee-method-group/KokoroGUI.git
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          if [ -z "$GITLAB_TOKEN" ]; then
+            echo "::warning::The GITLAB_TOKEN secret is not set, so GitLab was not updated."
+            exit 0
+          fi
+
+          git init --quiet --bare mirror.git
+          cd mirror.git
+
+          # Branches and tags only. A plain --mirror would also copy GitHub's
+          # refs/pull/*, which GitLab has no use for.
+          refs=('+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*')
+          git fetch --quiet "$SOURCE_URL" "${refs[@]}"
+
+          # --prune deletes what is missing here, so stop if the fetch came
+          # back without main.
+          git show-ref --verify --quiet refs/heads/main
+
+          # The helper reads the token from the environment, which keeps it out
+          # of the URL, the command line and git's error messages.
+          git -c credential.helper= \
+              -c credential.helper='!f() { echo username=oauth2; echo "password=$GITLAB_TOKEN"; }; f' \
+              push --prune "$MIRROR_URL" "${refs[@]}"
