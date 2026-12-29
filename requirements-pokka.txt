@@ -1,0 +1,6 @@
+# Optional: Pokka. Needs Python 3.12 or newer. Install after requirements.txt, in the same Python environment:
+#   python -m pip install -r requirements-pokka.txt
+# Everything else it needs is in requirements.txt. scripts/update_deps.py leaves this file alone: every Pokka
+# release is under 30 days old. For Japanese, also install "pokka-tts[cjk]".
+-c requirements-lock.txt
+pokka-tts==1.2.0

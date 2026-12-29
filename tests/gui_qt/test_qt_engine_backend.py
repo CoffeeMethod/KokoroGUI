@@ -188,10 +188,10 @@ def test_preview_text_speaks_the_given_text_as_the_given_character(qt_app):
     qt_app.document.characters.append(second)
     first.preset_data["voice"] = "af_heart"
     qt_app.preview_text("Hello there", character=second)
-    (text, voice, _speed, _path, _extra), _kwargs = qt_app.engine.generate_preview.call_args
+    (text, voice, _speed, _path, _extra), _ = qt_app.engine.generate_preview.call_args
     assert (text, voice) == ("Hello there", "bf_emma")
     qt_app.preview_text("Again")
-    (text, voice, *_rest), _kwargs = qt_app.engine.generate_preview.call_args
+    (text, voice, *_rest), _ = qt_app.engine.generate_preview.call_args
     assert (text, voice) == ("Again", "af_heart")
 
 

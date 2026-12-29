@@ -866,7 +866,6 @@ def test_same_track_drag_within_one_block_emits_sub_range_tts_right_to_left(qtbo
     assert len(received) == 1
     cid, sub_start, sub_end = received[0]
     assert cid == clip.id
-    assert sub_start < sub_end
     clip_start, clip_end = doc.clip_extent(clip.id)
     assert clip_start <= sub_start < sub_end <= clip_end
 

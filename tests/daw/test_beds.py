@@ -1,5 +1,6 @@
 """Music beds (phase 5 P2, grill Q30): the clip shape, trim and loop as
 virtual segments, placement, lanes and the import command."""
+from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
@@ -174,5 +175,5 @@ def test_a_bed_gets_no_subtitle(bed_file, tmp_path):
 
     doc, _first, _bed, _second = _doc_with_bed(bed_file, timeline_timestamp=0.0, pinned=True)
     path = write_srt(doc, compute_arrangement(doc, chars_per_second=10.0), str(tmp_path / "out.srt"))
-    text = open(path, encoding="utf-8").read()
+    text = Path(path).read_text(encoding="utf-8")
     assert "One." in text and "Two." in text and "Bed" not in text

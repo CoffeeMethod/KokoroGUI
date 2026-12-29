@@ -237,14 +237,13 @@ def test_dirty_clip_text_is_dash_underlined_and_clean_text_is_not(qt_app):
     editor = qt_app.editor
     alice = qt_app.document.characters[0]
     _type(editor, "hello world")
-    dirty = qt_app.document.assign_character_to_range(0, 5, alice.id)
+    qt_app.document.assign_character_to_range(0, 5, alice.id)
     clean = qt_app.document.assign_character_to_range(6, 11, alice.id)
     _mark_generated(qt_app, clean)
     editor.rehighlight()
 
     assert _underline_at(editor, 2) == QTextCharFormat.UnderlineStyle.DashUnderline
     assert _underline_at(editor, 8) == QTextCharFormat.UnderlineStyle.NoUnderline
-    del dirty
 
 
 # -- split rules ---------------------------------------------------------------------------

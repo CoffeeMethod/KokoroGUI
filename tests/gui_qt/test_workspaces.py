@@ -242,7 +242,8 @@ def test_built_ins_cannot_be_renamed_or_deleted(qt_app, monkeypatch):
     assert not qt_app.delete_workspace_action.isEnabled()
     with pytest.raises(WorkspaceNameError):
         qt_app.workspaces.rename(ADVANCED, "Mine")
-    assert not qt_app.workspaces.delete(SIMPLE)
+    deleted = qt_app.workspaces.delete(SIMPLE)
+    assert not deleted
 
 
 def test_rename_or_delete_from_a_built_in_asks_which_workspace(qt_app, monkeypatch):

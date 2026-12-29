@@ -662,7 +662,7 @@ def test_typing_then_backspacing_inside_a_recording_undoes_and_redoes_step_by_st
     qtbot.keyClicks(editor, typed)
     states.append(_edit_state(qt_app))
     assert document.text == f"Hello there{typed} friend." and len(document.clips) == 2
-    for _char in typed:
+    for _ in typed:
         qtbot.keyClick(editor, Qt.Key.Key_Backspace)
         states.append(_edit_state(qt_app))
     assert document.text == "Hello there friend." and len(document.clips) == 1

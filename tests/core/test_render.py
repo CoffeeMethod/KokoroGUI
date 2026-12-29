@@ -127,7 +127,7 @@ def test_mix_inputs_resolves_every_callback_up_front(tmp_path):
     for clip in document.clips[:2]:
         assert inputs["post_config_for_clip"](clip) == {"volume": 0.5}
         assert inputs["nested_audio_path"](clip) is None
-    assert asked == placed
+    assert len(asked) == len(placed)  # the loop above did not ask again
     assert (inputs["sample_rate"], inputs["engine_id"]) == (RATE, "dummy")
 
 

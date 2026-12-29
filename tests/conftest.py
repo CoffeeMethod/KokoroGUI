@@ -49,13 +49,13 @@ def _verify_derived_state():
 
 
 @pytest.fixture(autouse=True, scope="session")
-def _luxtts_registered():
-    """LuxTTS's packages are optional and CI doesn't have them. The tests give it a fake loader, so it is
-    registered either way."""
-    from kokoro_gui.engines import luxtts, registry
+def _optional_engines_registered():
+    """LuxTTS's and Pokka's packages are optional and CI doesn't have them. The tests give them a fake
+    loader, so they are registered either way."""
+    from kokoro_gui.engines import luxtts, pokka, registry
 
-    registry.register_engine("luxtts", luxtts.LuxTTSBackendAdapter,
-                             display_name=luxtts.LuxTTSBackendAdapter.display_name)
+    for adapter in (luxtts.LuxTTSBackendAdapter, pokka.PokkaBackendAdapter):
+        registry.register_engine(adapter.id, adapter, display_name=adapter.display_name)
 
 
 @pytest.fixture
