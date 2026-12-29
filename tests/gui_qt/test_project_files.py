@@ -1,5 +1,6 @@
 """Tests for the File menu / project lifecycle and kokoro_gui/qt/project.py:
 the `.tbaw` bundle (Claude/old/PLAN_tbaw_bundle.md, grill TB1-TB15)."""
+from pathlib import Path
 import json
 import os
 import sys
@@ -385,7 +386,7 @@ def test_import_audio_file_names_by_hash_and_dedupes(tmp_path, isolated_dirs):
     assert first == second == os.path.join(project_dir, "audio", "imported", f"{digest}.wav")
     assert os.path.isabs(first)
     assert os.listdir(os.path.dirname(first)) == [f"{digest}.wav"]
-    assert open(first, "rb").read() == src.read_bytes()
+    assert Path(first).read_bytes() == src.read_bytes()
 
 
 def test_import_audio_file_skips_the_copy_when_the_hash_name_exists(tmp_path, isolated_dirs, monkeypatch):
@@ -1075,7 +1076,7 @@ def test_save_is_atomic_when_the_write_fails(tmp_path, isolated_dirs, monkeypatc
     doc, _seg = _document_with_audio(project_dir)
     path = str(tmp_path / "proj.tbaw")
     project_io.save_project(doc, path, {}, project_dir, project_id)
-    before = open(path, "rb").read()
+    before = Path(path).read_bytes()
 
     real_write = zipfile.ZipFile.write
 
@@ -1087,7 +1088,7 @@ def test_save_is_atomic_when_the_write_fails(tmp_path, isolated_dirs, monkeypatc
         project_io.save_project(doc, path, {}, project_dir, project_id)
     monkeypatch.setattr(zipfile.ZipFile, "write", real_write)
 
-    assert open(path, "rb").read() == before
+    assert Path(path).read_bytes() == before
     assert not os.path.exists(path + ".tmp")
 
 
@@ -1112,7 +1113,7 @@ def test_save_deletes_nothing_in_the_project_dir(tmp_path, isolated_dirs):
     project_dir, project_id = project_io.create_project_dir()
     doc, seg = _document_with_audio(project_dir)
     orphan = os.path.join(project_dir, "audio", "generated", "orphan_0.wav")
-    open(orphan, "wb").write(b"RIFF")
+    Path(orphan).write_bytes(b"RIFF")
     project_io.save_project(doc, str(tmp_path / "p.tbaw"), {}, project_dir, project_id)
     assert os.path.isfile(orphan) and os.path.isfile(seg)
 
@@ -1125,7 +1126,7 @@ def test_close_time_gc_removes_orphans_and_keeps_a_takes_files(tmp_path, isolate
     take_file = os.path.join(generated, "take2_0.wav")
     marker = os.path.join(generated, "stale.reserved")
     for p in (orphan, take_file, marker):
-        open(p, "wb").write(b"RIFF")
+        Path(p).write_bytes(b"RIFF")
     other = Clip(segments=[Segment(0, "x", "take2", take_file, 0.5)])
     doc.clips.append(other)
 
@@ -1187,9 +1188,9 @@ def test_recovery_wipe_succeeds_with_the_lock_held(isolated_dirs):
     project_dir, _ = project_io.create_project_dir()
     holder = project_io.ProjectLock(project_dir).acquire()
     try:
-        open(os.path.join(project_dir, "document.json"), "w").write("{}")
+        Path(project_dir, "document.json").write_text("{}")
         os.makedirs(os.path.join(project_dir, "fx"))
-        open(os.path.join(project_dir, "fx", "a.json"), "w").write("{}")
+        Path(project_dir, "fx", "a.json").write_text("{}")
         project_io.wipe_project_dir(project_dir)
         assert os.listdir(project_dir) == ["lock"]
         assert holder.held
@@ -1406,8 +1407,7 @@ def test_regenerate_save_undo_leaves_clip_dirty_rather_than_silent(qt_app, tmp_p
     text = qt_app.document.clip_text(clip)
     key = qt_app.document.segment_key_fn(text, clip)
     new_path = os.path.join(os.path.dirname(old_segment_path), f"{key}_0.wav")
-    with open(new_path, "wb") as f:
-        f.write(open(old_segment_path, "rb").read())
+    Path(new_path).write_bytes(Path(old_segment_path).read_bytes())
     clip.segments = build_segments_from_results(key, [{"text": text, "path": new_path, "duration": 0.1,
                                                        "cache_key": key}])
     _save_as(qt_app, str(tmp_path / "undo"))
@@ -1426,7 +1426,7 @@ def test_regenerate_save_undo_leaves_clip_dirty_rather_than_silent(qt_app, tmp_p
 def test_clean_close_gcs_orphans_keeps_last_project_dir_and_deletes_others(qt_app, tmp_path):
     clip = _generated_clip(qt_app)
     orphan = os.path.join(qt_app.project_dir, "audio", "generated", "orphan_0.wav")
-    open(orphan, "wb").write(b"RIFF")
+    Path(orphan).write_bytes(b"RIFF")
     other_dir, _ = project_io.create_project_dir("other")
     path = _save_as(qt_app, str(tmp_path / "keepme"))
     project_dir = qt_app.project_dir
@@ -1853,7 +1853,7 @@ def test_close_time_gc_keeps_a_parked_takes_files(tmp_path, isolated_dirs):
     project_dir, _project_id = project_io.create_project_dir()
     doc, seg = _document_with_audio(project_dir)
     parked = os.path.join(os.path.dirname(seg), "old_0.wav")
-    open(parked, "wb").write(b"RIFF")
+    Path(parked).write_bytes(b"RIFF")
     doc.clips[0].takes = {0: [Segment(0, "hello", "old", parked, 1.0)]}
 
     assert project_io.gc_project_dir(project_dir, doc) == []

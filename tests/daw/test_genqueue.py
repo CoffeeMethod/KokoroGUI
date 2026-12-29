@@ -122,10 +122,13 @@ def test_remove_only_takes_out_a_queued_item():
     queue = _queue("a", "b")
     queue.mark(queue.items[0], genqueue.RUNNING)
 
-    assert queue.remove(queue.items[0]) is False
-    assert queue.remove(queue.items[1]) is True
+    removed_running = queue.remove(queue.items[0])
+    removed_queued = queue.remove(queue.items[1])
+    assert removed_running is False
+    assert removed_queued is True
     assert _titles(queue) == ["a"]
-    assert queue.remove(_item("x")) is False
+    removed_unknown = queue.remove(_item("x"))
+    assert removed_unknown is False
 
 
 def test_cancel_queued_leaves_the_running_item_and_drop_finished_clears_history():

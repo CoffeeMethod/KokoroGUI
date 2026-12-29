@@ -1,5 +1,7 @@
 """Tests for KokoroEngine.generate_srt (kokoro_engine.py:545-566)."""
 
+from pathlib import Path
+
 
 def test_generate_srt_writes_valid_timing_format(engine, tmp_path):
     segments = [
@@ -11,7 +13,7 @@ def test_generate_srt_writes_valid_timing_format(engine, tmp_path):
     ok = engine.generate_srt(segments, out_path)
 
     assert ok is True
-    content = open(out_path, encoding="utf-8").read()
+    content = Path(out_path).read_text(encoding="utf-8")
     assert "-->" in content
     assert "00:00:00,000 --> 00:00:01,500" in content
     assert "00:00:01,500 --> 00:00:03,500" in content

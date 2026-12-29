@@ -134,6 +134,9 @@
   <span class="f">&lt;reference name&gt;.txt</span>
 <span class="d">engines/luxtts/refs/</span>
   <span class="f">&lt;reference name&gt;.wav</span>
+  <span class="f">&lt;reference name&gt;.txt</span> <span class="c">optional sidecar; may be empty</span>
+<span class="d">engines/pokka/refs/</span>
+  <span class="f">&lt;reference name&gt;.wav</span>
   <span class="f">&lt;reference name&gt;.txt</span> <span class="c">optional sidecar; may be empty</span></pre>
         </div>
       </div>
@@ -277,6 +280,7 @@
             <tr><td>engines/kokoro/voices/&lt;name&gt;.pt</td><td>A Mix made in the Voices tab: a saved voice tensor. Loaded with <code>torch.load(weights_only=True)</code>, see <a href="#safety" class="link">safety</a>.</td></tr>
             <tr><td>engines/audio8/refs/&lt;name&gt;.wav + .txt</td><td>A Reference and its word-for-word transcript. The encoded reference codes are derived data and stay in the machine's own cache; the app warms them on the first generate after open.</td></tr>
             <tr><td>engines/luxtts/refs/&lt;name&gt;.wav (+ optional .txt)</td><td>A LuxTTS Reference WAV. Voices saves an editable transcript sidecar. LuxTTS uses it when nonempty and transcribes internally when empty or absent. Encoded References are kept in memory and recreated on this machine when needed.</td></tr>
+            <tr><td>engines/pokka/refs/&lt;name&gt;.wav (+ optional .txt)</td><td>A Pokka Reference WAV. Pokka doesn't read the transcript. A built-in voice has no file.</td></tr>
             <tr><td>projects/&lt;id&gt;.tbaw</td><td>An embedded subproject: a complete bundle of its own, stored uncompressed, extracted with the audio. Opening the parent doesn't open it; selecting its block does. Its exported mix lives only in its working copy and is never bundled.</td></tr>
           </tbody>
         </table>

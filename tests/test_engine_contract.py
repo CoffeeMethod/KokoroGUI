@@ -13,7 +13,7 @@ import pytest
 from kokoro_gui.engine.caching import segment_key
 from kokoro_gui.engines import registry
 
-ENGINES = ["audio8", "dummy", "kokoro", "luxtts", "toneclone"]
+ENGINES = ["audio8", "dummy", "kokoro", "luxtts", "pokka", "toneclone"]
 
 
 def _tone(n=2205):
@@ -51,6 +51,13 @@ def contract_backend(request, isolated_dirs, fake_pipeline, toneclone_plugin, mo
         # weight-free for both automatic and reviewed transcripts.
         monkeypatch.setattr(luxtts, "_encode_prompt", lambda *a, **k: {})
         engine = EngineRunner(LuxTTSModel(loader=lambda device: fake))
+    elif engine_id == "pokka":
+        from types import SimpleNamespace
+        from kokoro_gui.engine.runner import EngineRunner
+        from kokoro_gui.engines.pokka import PokkaModel
+
+        fake = SimpleNamespace(generate=lambda *a, **k: (_tone(), {"chunks": [], "words": []}))
+        engine = EngineRunner(PokkaModel(loader=lambda device: fake))
     else:
         engine = registry.get_factory(engine_id).make_contract_engine()
     backend = registry.get_engine(engine_id, engine=engine)

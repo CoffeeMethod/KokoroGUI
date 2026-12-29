@@ -62,6 +62,7 @@ loads and changes state, it just never advances.
 """
 from __future__ import annotations
 
+import math
 import logging
 import threading
 import time
@@ -95,7 +96,7 @@ def clamp_rate(rate) -> float:
         value = float(rate)
     except (TypeError, ValueError):
         return 1.0
-    if value != value:
+    if math.isnan(value):
         return 1.0
     return min(RATE_MAX, max(RATE_MIN, round(value, 3)))
 

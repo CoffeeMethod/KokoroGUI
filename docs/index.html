@@ -575,16 +575,17 @@
               <th>Kokoro <span class="sub">hexgrad/kokoro · default</span></th>
               <th>Audio8 <span class="sub">Audio8-TTS-Preview-0.6b</span></th>
               <th>LuxTTS <span class="sub">YatharthS/LuxTTS &middot; optional</span></th>
+              <th>Pokka <span class="sub">bgub/pokka &middot; optional</span></th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Voices</td><td>Built-in voices, plus your own Mixes from the Voices tab</td><td>Cloned from a Reference: a short WAV and its transcript</td><td>Cloned from a Reference WAV; at least three seconds, with an editable transcript</td></tr>
-            <tr><td>Languages</td><td>American and British English, Spanish, French, Italian, Portuguese, Japanese, Chinese</td><td>Whatever the reference speaks</td><td>English</td></tr>
-            <tr><td>Speed</td><td>0.5x to 2x, and Fit to slot regenerates at a new speed</td><td>Its own pace; Fit to slot time-stretches instead</td><td>0.5x to 2x, and Fit to slot regenerates at a new speed</td></tr>
-            <tr><td>Word timing</td><td>Reported by the engine in English</td><td>From a Whisper pass after generating</td><td>From a Whisper pass after generating</td></tr>
-            <tr><td>Sample rate</td><td class="mono">24,000 Hz</td><td class="mono">44,100 Hz</td><td class="mono">48,000 Hz</td></tr>
-            <tr><td>Parallel generation</td><td>One pipeline per thread</td><td>One shared model, one segment at a time</td><td>One shared model, one segment at a time</td></tr>
-            <tr><td>Licensing</td><td>Apache-2.0</td><td>Check the model card. Transcribing a reference uses Whisper (MIT) by default; Vosk is the offline Apache-2.0 option</td><td>Apache-2.0 code and speech model; see upstream for dependencies</td></tr>
+            <tr><td>Voices</td><td>Built-in voices, plus your own Mixes from the Voices tab</td><td>Cloned from a Reference: a short WAV and its transcript</td><td>Cloned from a Reference WAV; at least three seconds, with an editable transcript</td><td>40 built-in voices, or cloned from a Reference WAV of 5 to 10 seconds</td></tr>
+            <tr><td>Languages</td><td>American and British English, Spanish, French, Italian, Portuguese, Japanese, Chinese</td><td>Whatever the reference speaks</td><td>English</td><td>25, from Arabic to Vietnamese</td></tr>
+            <tr><td>Speed</td><td>0.5x to 2x, and Fit to slot regenerates at a new speed</td><td>Its own pace; Fit to slot time-stretches instead</td><td>0.5x to 2x, and Fit to slot regenerates at a new speed</td><td>0.5x to 2x by time-stretching; so does Fit to slot</td></tr>
+            <tr><td>Word timing</td><td>Reported by the engine in English</td><td>From a Whisper pass after generating</td><td>From a Whisper pass after generating</td><td>Reported by the engine</td></tr>
+            <tr><td>Sample rate</td><td class="mono">24,000 Hz</td><td class="mono">44,100 Hz</td><td class="mono">48,000 Hz</td><td class="mono">24,000 Hz</td></tr>
+            <tr><td>Parallel generation</td><td>One pipeline per thread</td><td>One shared model, one segment at a time</td><td>One shared model, one segment at a time</td><td>One shared model, one segment at a time</td></tr>
+            <tr><td>Licensing</td><td>Apache-2.0</td><td>Check the model card. Transcribing a reference uses Whisper (MIT) by default; Vosk is the offline Apache-2.0 option</td><td>Apache-2.0 code and speech model; see upstream for dependencies</td><td>Apache-2.0; most built-in voices are CC-BY-4.0 and need a credit</td></tr>
           </tbody>
         </table>
       </div>

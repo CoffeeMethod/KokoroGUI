@@ -1,6 +1,7 @@
 """Tests for kokoro_gui/daw/mixdown.py - offline export of a clip document
 (section 6 of Claude/PLAN_ui_shell_redesign.md). Writes real wav files
 into tmp_path; no engine, no Qt."""
+from pathlib import Path
 import datetime
 import json
 import os
@@ -95,7 +96,7 @@ def test_mixdown_writes_srt_from_arrangement(tmp_path):
 
     result = mixdown(doc, str(tmp_path / "mix.wav"), fmt="wav", sample_rate=8000, include_srt=True)
 
-    text = open(result.srt_path, encoding="utf-8").read()
+    text = Path(result.srt_path).read_text(encoding="utf-8")
     assert "1\n00:00:00,000 --> 00:00:01,000\nHello there.\n" in text
     assert "2\n00:00:01,000 --> 00:00:01,500\nGeneral Kenobi.\n" in text
 
@@ -116,19 +117,18 @@ def test_ungenerated_clips_are_silence_and_reported_as_skipped(tmp_path):
     # padded with silence to the arrangement's total.
     assert len(data) == 16000
     assert np.allclose(data[8000:], 0.0)
-    srt = open(result.srt_path, encoding="utf-8").read()
+    srt = Path(result.srt_path).read_text(encoding="utf-8")
     assert "General Kenobi" not in srt
 
 
 def test_write_srt_skips_estimated_and_empty_clips(tmp_path):
     doc, a, b = _two_generated_clips(tmp_path)
-    arrangement = compute_arrangement(doc, chars_per_second=15.0)
     b.segments = []
     arrangement = compute_arrangement(doc, chars_per_second=15.0)
 
     write_srt(doc, arrangement, str(tmp_path / "x.srt"))
 
-    assert open(tmp_path / "x.srt", encoding="utf-8").read().count("-->") == 1
+    assert (tmp_path / "x.srt").read_text(encoding="utf-8").count("-->") == 1
 
 
 def test_mixdown_applies_post_config_per_clip(tmp_path):
@@ -216,7 +216,7 @@ def test_mixdown_range_renders_only_the_region(tmp_path):
     assert np.allclose(data[:4000], 0.25, atol=1e-3)
     assert np.allclose(data[4000:], 0.5, atol=1e-3)
     assert result.duration_s == 0.75
-    assert "00:00:00,500 --> 00:00:01,000\nGeneral Kenobi." in open(result.srt_path, encoding="utf-8").read()
+    assert "00:00:00,500 --> 00:00:01,000\nGeneral Kenobi." in Path(result.srt_path).read_text(encoding="utf-8")
 
 
 def test_cue_sheet_rows_use_timecode_when_enabled(tmp_path):
@@ -242,7 +242,7 @@ def test_word_level_srt_uses_stored_word_times(tmp_path):
 
     write_srt(doc, arrangement, str(tmp_path / "w.srt"), granularity="word")
 
-    text = open(tmp_path / "w.srt", encoding="utf-8").read()
+    text = (tmp_path / "w.srt").read_text(encoding="utf-8")
     assert "1\n00:00:00,000 --> 00:00:00,400\nHello\n" in text
     assert "2\n00:00:00,500 --> 00:00:00,900\nthere.\n" in text
     assert "Kenobi" not in text  # b has no stored words
@@ -316,8 +316,8 @@ def test_srt_and_cue_sheet_leave_out_inline_markup(tmp_path):
     doc = _doc(text, [(0, len(text), clip)], characters=[alice], tracks=[track])
     arrangement = compute_arrangement(doc)
 
-    srt = open(write_srt(doc, arrangement, str(tmp_path / "a.srt")), encoding="utf-8").read()
-    cues = open(write_cue_sheet(doc, arrangement, str(tmp_path / "a.csv")), encoding="utf-8").read()
+    srt = Path(write_srt(doc, arrangement, str(tmp_path / "a.srt"))).read_text(encoding="utf-8")
+    cues = Path(write_cue_sheet(doc, arrangement, str(tmp_path / "a.csv"))).read_text(encoding="utf-8")
     assert "\nHello there.\n" in srt and "[Alice" not in srt
     assert "Hello there." in cues and "[Alice" not in cues
 

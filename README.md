@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/c75e7141-5d73-40f4-b182-d4f5bc49ad1e
 
 -   **Edit text, not audio.** Fix a typo and that one clip regenerates. The rest of a ten-hour book stays as it is.
 -   **A full cast.** Every character gets its own voice and engine: Kokoro's voices in 8 languages, Audio8 voice
-    cloning, or LuxTTS. `[Marta]:` at the start of a line hands it to Marta, and Attribute Dialogue does it for a whole novel.
+    cloning, LuxTTS or Pokka. `[Marta]:` at the start of a line hands it to Marta, and Attribute Dialogue does it for a whole novel.
 -   **A real mixer.** One track per character with faders, pan, automation, fades, music beds that duck under speech,
     and 17 effects applied at playback, so moving a slider never costs a regenerate.
 -   **Built for audiobooks.** Import a `.pdf` or `.epub`, let the queue fill it in while you keep editing, have Whisper
@@ -37,8 +37,9 @@ The [docs site](https://coffeemethod.github.io/KokoroGUI/) walks through each wo
 -   A book import wizard, an Outline tab for chapters and a Proof tab that checks the audio with Whisper
 -   Loudness normalizing, delivery presets, stems, transcripts, tags and M4B export
 -   A [command line and MCP server](docs/cli.html), and LuxTTS as an optional engine
+-   [Pokka](docs/settings.html#pokka) as an optional engine: 25 languages, 40 voices and voice cloning, faster than real time on a CPU
 -   Find and replace, several clips selected at once, guide takes, filler word removal and 0.5x to 2x playback
--   Audio8 runs on code kept in this repository, and every dependency is pinned to a version at least 30 days old
+-   Audio8 runs on code kept in this repository, and every dependency is pinned to a version at least 30 days old (except the optional Pokka)
 -   Fixes: imported chapters no longer render as silence, a second Auto-split keeps your clips' settings, Whisper runs on Python 3.12 and later, File > New no longer crashes
 -   A tooltip on every control, and the window in Spanish, French, Portuguese, Japanese, Chinese or Hindi (Options > Language)
 

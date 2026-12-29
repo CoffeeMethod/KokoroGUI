@@ -5,6 +5,7 @@ and the compute_cache_key helper it's built on
 This is the ONLY test module allowed to pass caching=True - see
 tests/test_meta_caching_policy.py for the enforced guard.
 """
+from pathlib import Path
 import asyncio
 import os
 
@@ -541,14 +542,14 @@ def test_regenerate_bumps_the_take_and_leaves_the_present_file_alone(
     project.mkdir()
     config = _project_config(make_config, project)
     first = engine.process_chunk_task((0, "Hello world.", config), None)
-    before = open(first[0]["path"], "rb").read()
+    before = Path(first[0]["path"]).read_bytes()
 
     second = engine.process_chunk_task((0, "Hello world.", {**config, "regenerate": True}), None)
 
     assert second[0]["take"] == 1
     assert second[0]["path"] != first[0]["path"]
     assert second[0]["cache_key"] != first[0]["cache_key"]
-    assert open(first[0]["path"], "rb").read() == before
+    assert Path(first[0]["path"]).read_bytes() == before
     assert len(os.listdir(project)) == 2
 
     # The dirty path for the bumped clip (take 1, no regenerate) is a hit.

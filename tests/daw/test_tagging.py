@@ -1,6 +1,7 @@
 """Tests for kokoro_gui/daw/tagging.py: the tags, cover and ID3 chapters written
 into a finished mp3, flac or ogg. Real files in tmp_path through `write_audio`,
 read back with mutagen. No Qt, no engine."""
+from pathlib import Path
 import base64
 import struct
 import zlib
@@ -161,11 +162,11 @@ def test_an_ogg_gets_comments_and_a_base64_picture(tmp_path):
 
 def test_a_wav_is_left_alone_with_no_warning(tmp_path):
     path = _audio(tmp_path, "wav")
-    before = open(path, "rb").read()
+    before = Path(path).read_bytes()
 
     assert tagging.write_tags(path, "wav", META, [(0.0, "A")], _cover(tmp_path)) == []
 
-    assert open(path, "rb").read() == before
+    assert Path(path).read_bytes() == before
     assert not tagging.supports("wav") and tagging.supports("MP3")
 
 

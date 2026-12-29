@@ -140,7 +140,8 @@ def test_two_projects_share_a_library_character(qt_app, tmp_path):
 
     # A machine where the library doesn't have the entry: project two was
     # saved after the change, so its snapshot has the new voice.
-    assert qt_app.character_library.delete(library_id)
+    deleted = qt_app.character_library.delete(library_id)
+    assert deleted
     qt_app.open_project(two)
     qt_app.wait_for_project_io()
     assert qt_app.project_path == two

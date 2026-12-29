@@ -159,7 +159,8 @@ changes. `tests/plugins/toneclone.py` is a complete small example.
    `engine` property, and `cancel()`. Set `voice_kind`: `"named"` (override `builtin_voices`),
    `"embedding"` (a `.ext` file per voice, `voice_store = EmbeddingStore(id, ext)`) or
    `"reference"` (a wav and transcript per voice, `voice_store = ReferenceStore(id)`, which also
-   gets you the Voice Reference editor). The store gives you voice listing and bundling.
+   gets you the Voice Reference editor). A model with both built-in voices and cloning is
+   `"named"` with a `ReferenceStore` and `supports_voice_cloning=True`, as in `engines/pokka.py`. The store gives you voice listing and bundling.
    Reference engines assign saved voices through Voices (Save or Use); Settings shows the
    assignment read-only. Use `ReferenceStore(id, requires_transcript=False)` when text is
    optional, and consume reviewed text when supplied. Override
@@ -178,7 +179,7 @@ changes. `tests/plugins/toneclone.py` is a complete small example.
 - `kokoro_engine.py` is Kokoro's model and engine; `kokoro_gui/engine/` is the shared synthesis
   core: the `EngineRunner`, mixins per feature area, and `runtime.py`.
 - `kokoro_gui/engines/` is the backend interface, the registry, the voice stores and the built-in
-  backends (Kokoro, Audio8, LuxTTS, Dummy). Nothing there imports the document model.
+  backends (Kokoro, Audio8, LuxTTS, Pokka, Dummy). Nothing there imports the document model.
 - `kokoro_gui/daw/` is the document model: text, clips, tracks, characters, arrangement, dirty
   tracking, undo.
 - `kokoro_gui/audio/` is the transport, mixer and read-time FX stage.

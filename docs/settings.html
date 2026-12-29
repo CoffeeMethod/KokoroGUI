@@ -102,6 +102,7 @@
         <a href="#mixing">Mixing</a>
         <a href="#voice-reference">Audio8 References</a>
         <a href="#luxtts">LuxTTS</a>
+        <a href="#pokka">Pokka</a>
         <a href="#presets">Preset files</a>
         <a href="#jit">JIT streaming</a>
         <a href="#storage">Storage</a>
@@ -656,6 +657,23 @@ python -m pip install --no-deps -r requirements-luxtts-nodeps.txt</code></pre>
     </div>
   </section>
 
+  <section class="doc-section" id="pokka" data-clip="Pokka" data-cc="c3">
+    <div class="wrap">
+      <h2><span class="idx">Optional engine</span>Pokka</h2>
+      <div class="prose reveal">
+        <p><a class="link" href="https://huggingface.co/bgub/pokka" target="_blank" rel="noopener">Pokka</a> speaks 25 languages at 24 kHz with 40 built-in voices, and clones a voice from a short WAV. It needs Python 3.12 or newer. In the app's Python environment, run this from the repository folder:</p>
+        <pre><code>python -m pip install -r requirements-pokka.txt</code></pre>
+        <p>First use downloads about 500 MB from <code>bgub/pokka</code>. <strong>Options &gt; Device</strong> picks CPU or CUDA; Auto uses the graphics card when it can. Japanese also needs <code>python -m pip install "pokka-tts[cjk]"</code>.</p>
+        <h3>Voices</h3>
+        <p>Choose <strong>Pokka (voice cloning)</strong> in the character's Engine row. The Voice list in Voice &amp; Clip shows the built-in voices of the chosen language and every Reference you saved. A British or Australian voice also gets British or Australian pronunciation. A cloned voice in English gets American pronunciation.</p>
+        <p>To clone, open <strong>Voices</strong>, browse to a WAV with 5 to 10 seconds of one person speaking in a quiet room, name it and save. Pokka looks for speech in the first 30 seconds and uses up to 10 of them. It doesn't read the transcript. A cloned voice can speak any of the languages. Clone someone only with their permission.</p>
+        <h3>Settings</h3>
+        <p>Temperature (0.25; 0 to 1) is the one Model field: low is steady, high varies more. Generating the same text again gives the same reading, and Regenerate gives a new one. The model has no speed setting, so Speed stretches the audio and keeps the pitch. Pokka reports when each word is spoken, so clips need no Whisper pass.</p>
+        <p>The code and weights are Apache-2.0 and include Kyutai's Mimi (CC-BY-4.0). Most built-in voices are CC-BY-4.0, which asks for a credit: see Pokka's <a class="link" href="https://huggingface.co/bgub/pokka/blob/main/docs/voice-attribution.md" target="_blank" rel="noopener">voice attribution</a>.</p>
+      </div>
+    </div>
+  </section>
+
   <section class="doc-section" id="presets">
     <div class="wrap">
       <h2><span class="idx">Files on disk</span>Preset files</h2>
@@ -671,7 +689,7 @@ python -m pip install --no-deps -r requirements-luxtts-nodeps.txt</code></pre>
       <h2><span class="idx">Options menu</span>JIT streaming</h2>
       <div class="prose reveal">
         <p>"JIT streaming (no-clips fallback only)" plays a project that has no clips yet while it's still generating: one thread fills a queue, another plays from it. That only works when the engine makes audio faster than it plays, with enough margin that playback never catches up.</p>
-        <p>Kokoro can. Audio8 and LuxTTS generate one piece at a time and have no JIT streaming support, so with a character using either engine selected the entry is greyed out and generation runs normally. Once a project has clips, Generate works clip by clip and the transport plays them, and this setting doesn't apply.</p>
+        <p>Kokoro and Pokka can. Audio8 and LuxTTS generate one piece at a time and have no JIT streaming support, so with a character using either engine selected the entry is greyed out and generation runs normally. Once a project has clips, Generate works clip by clip and the transport plays them, and this setting doesn't apply.</p>
       </div>
     </div>
   </section>

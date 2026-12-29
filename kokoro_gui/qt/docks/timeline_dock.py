@@ -729,10 +729,6 @@ class TimelineDock(QDockWidget):
             if job is not None:
                 self._fit_queue.clear()
                 self._finish_fit(job, failed=True)
-        elif job is not None:
-            self._pending_results.pop(clip_id, None)
-            self._fits.pop(clip_id, None)
-            self._start_next_fit()
 
     def _apply_results(self, clip, results: list, project=None) -> None:
         """Lands one generate's results on `clip` (`dirty.apply_results`):

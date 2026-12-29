@@ -254,7 +254,7 @@ def _safe_component(name: str) -> str:
     """A character name as a filename piece: separators and other unsafe
     characters become "_" first (so "Bo b/ok" keeps both halves), then the
     same `os.path.basename()` guard every other name-to-path site uses."""
-    name = re.sub(r'[<>:"/\|?*\\|?*\s]+', "_", (name or "").strip())
+    name = re.sub(r'[<>:"/\\|?*\s]+', "_", (name or "").strip())
     name = os.path.basename(name)
     return name or "clip"
 

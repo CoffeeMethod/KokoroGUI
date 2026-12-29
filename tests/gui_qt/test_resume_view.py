@@ -3,6 +3,7 @@
 The view is runtime state in the project dir, never bundled. It comes back
 when the dir survives, which is a relaunch on the last project (TB13 deletes
 every other clean dir on Open and New)."""
+from pathlib import Path
 import json
 import os
 import zipfile
@@ -281,7 +282,7 @@ def test_a_garbage_view_opens_without_error(qt_app, tmp_path, garbage):
     session["view"] = garbage
     # json.dump writes NaN as a bare NaN, which read_session accepts back.
     project_io.write_session(project_dir, session)
-    assert "view" in json.loads(open(os.path.join(project_dir, "session.json"), encoding="utf-8").read())
+    assert "view" in json.loads(Path(project_dir, "session.json").read_text(encoding="utf-8"))
 
     second = qt_app_module.QtTTSApp()
     try:

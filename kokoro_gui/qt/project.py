@@ -38,6 +38,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -1144,7 +1145,7 @@ def video_settings(project_settings) -> dict | None:
         offset = float(block.get("offset_s") or 0.0)
     except (TypeError, ValueError):
         offset = 0.0
-    if offset != offset or offset in (float("inf"), float("-inf")):
+    if not math.isfinite(offset):
         offset = 0.0
     return {"path": path, "offset_s": offset}
 

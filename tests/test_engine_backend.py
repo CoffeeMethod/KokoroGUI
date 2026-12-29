@@ -163,7 +163,7 @@ def test_dummy_engine_produces_real_nonsilent_audio(tmp_path):
 def test_the_other_engines_load_without_the_kokoro_package():
     """ENGINE_AGNOSTIC C1: with `kokoro` unimportable, Dummy and Audio8
     register and Kokoro is marked unavailable instead of failing the import.
-    LuxTTS without its packages is too."""
+    LuxTTS and Pokka without their packages are too."""
     import subprocess
     import sys
     from pathlib import Path
@@ -171,16 +171,18 @@ def test_the_other_engines_load_without_the_kokoro_package():
     from tests.conftest import strip_ansi
 
     code = (
-        "import sys; sys.modules['kokoro'] = sys.modules['zipvoice'] = None; "
+        "import sys; sys.modules['kokoro'] = sys.modules['zipvoice'] = sys.modules['pokka'] = None; "
         "from kokoro_gui.engines import registry; "
         "print(registry.list_engines(), registry.list_all_engines(), "
         "'kokoro' in (registry.unavailable_reason('kokoro') or ''), "
-        "'requirements-luxtts.txt' in (registry.unavailable_reason('luxtts') or ''), 'torch' in sys.modules)"
+        "'requirements-luxtts.txt' in (registry.unavailable_reason('luxtts') or ''), "
+        "'okka' in (registry.unavailable_reason('pokka') or ''), 'torch' in sys.modules)"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                             cwd=str(Path(__file__).resolve().parent.parent))
     assert result.returncode == 0, result.stderr
-    assert strip_ansi(result.stdout).strip() == "['audio8', 'dummy'] ['audio8', 'dummy', 'kokoro', 'luxtts'] True True False"
+    assert strip_ansi(result.stdout).strip() == (
+        "['audio8', 'dummy'] ['audio8', 'dummy', 'kokoro', 'luxtts', 'pokka'] True True True False")
 
 
 def test_the_engine_package_imports_without_kokoro():

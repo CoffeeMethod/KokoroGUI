@@ -21,7 +21,7 @@ Projects save as one `.tbaw` file.
 | `kokoro_gui/core/` | What the app does with engines, clips and configs, with no widgets |
 | `kokoro_gui/headless/` | The command line and the MCP server over `core/` |
 | `kokoro_gui/engine/` | The shared synthesis runner and its mixins |
-| `kokoro_gui/engines/` | Backend adapters (Kokoro, Audio8, LuxTTS, Dummy), the registry and voice stores |
+| `kokoro_gui/engines/` | Backend adapters (Kokoro, Audio8, LuxTTS, Pokka, Dummy), the registry and voice stores |
 | `kokoro_gui/vendor/` | Third-party code kept as a fork, such as the Audio8 TTS model. Each has a README with its source and changes |
 | `kokoro_engine.py`, `playback.py` | Kokoro's model, and the preview playback boundary |
 | `docs/` | The GitHub Pages site |

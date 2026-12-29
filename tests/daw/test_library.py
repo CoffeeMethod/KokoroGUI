@@ -55,8 +55,10 @@ def test_save_get_list_delete(lib):
     assert got.preset_data["voice"] == "am_adam"
     assert [c.name for c in lib.list()] == ["alice", "Zed"]  # case-insensitive name order
 
-    assert lib.delete(b) is True
-    assert lib.delete(b) is False
+    first_delete = lib.delete(b)
+    second_delete = lib.delete(b)
+    assert first_delete is True
+    assert second_delete is False
     assert [c.library_id for c in lib.list()] == [a]
 
 
@@ -106,7 +108,8 @@ def test_ids_are_sanitised_with_basename(lib, tmp_path):
     assert lib.get("../outside") is None
     assert lib.get("") is None
     assert lib.get(None) is None
-    assert lib.delete("../outside") is False
+    deleted = lib.delete("../outside")
+    assert deleted is False
     assert outside.exists()
 
     library_id = lib.save(_entry(library_id="../../escape"))
