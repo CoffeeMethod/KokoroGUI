@@ -26,8 +26,9 @@ def lux(tmp_path, isolated_dirs):
     return model, fake, loader, str(wav)
 
 
-def test_reference_encoding_reused_and_generation_settings_forwarded(lux):
+def test_reference_encoding_reused_and_generation_settings_forwarded(lux, monkeypatch):
     model, fake, loader, wav = lux
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     params = {"num_steps": 7, "guidance_scale": 2.0, "t_shift": 0.7, "return_smooth": True}
     result = model.synthesize("Hello.", wav, 1.2, "en", params)
     model.synthesize("Next segment.", wav, 1.0, "en", params)

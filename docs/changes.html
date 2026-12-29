@@ -181,6 +181,10 @@
             <p>Auto-Transcribe, Proof, importing a recording as text and cloning from a recording failed there with <code>open() got an unexpected keyword argument 'metadata_errors'</code>. A newer <code>av</code> package had dropped something Whisper's package still uses. The requirements now keep <code>av</code> below 19, so run <code>pip install -r requirements.txt</code> again.</p>
           </li>
           <li>
+            <h4>Whisper can use an NVIDIA card on Windows</h4>
+            <p>Whisper needs a CUDA 12 library that recent PyTorch builds no longer include, so it printed <code>Library cublas64_12.dll is not found</code> and ran on the CPU. Run <code>pip install nvidia-cublas-cu12</code> (about 550 MB) in the app's Python environment and restart; the app now finds the library there. Without the package Whisper still runs on the CPU.</p>
+          </li>
+          <li>
             <h4>File &gt; New opens a new project</h4>
             <p>File &gt; New and Ctrl+N opened the crash window instead.</p>
           </li>

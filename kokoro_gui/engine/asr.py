@@ -50,6 +50,8 @@ code is this project's own `audio8_asr.py`; only data files are downloaded.
 """
 from __future__ import annotations
 
+import ctypes
+import importlib.util
 import json
 import os
 import sys
@@ -297,6 +299,28 @@ def _whisper_device_and_compute_type() -> tuple[str, str]:
     return "cpu", "int8"
 
 
+def _load_cublas() -> bool:
+    """Loads `cublas64_12.dll` from the optional `nvidia-cublas-cu12` package.
+    CTranslate2 opens it by name, and Windows doesn't search the package's
+    folder. Once the DLL is loaded, Windows finds it by name. False when there
+    was nothing to load, and the run on CUDA then decides."""
+    if sys.platform != "win32":
+        return False
+    try:
+        spec = importlib.util.find_spec("nvidia.cublas")
+    except (ImportError, ValueError):  # no `nvidia` package at all
+        return False
+    for folder in (spec.submodule_search_locations or ()) if spec else ():
+        path = os.path.join(folder, "bin", "cublas64_12.dll")
+        if os.path.isfile(path):
+            try:
+                ctypes.CDLL(path)
+                return True
+            except OSError as e:
+                print(f"Couldn't load {path}: {e}")
+    return False
+
+
 def _get_whisper_model(name: str | None = None):
     """Lazily loads and caches a faster-whisper model by name, behind a
     lock (like `_get_model`), so two callers don't both start the download.
@@ -315,6 +339,8 @@ def _get_whisper_model(name: str | None = None):
             raise RuntimeError(
                 tr("Whisper transcription needs the 'faster-whisper' package (pip install -r requirements.txt).")
             ) from e
+        if device == "cuda":
+            _load_cublas()
         try:
             model = WhisperModel(name, device=device, compute_type=compute_type)
         except Exception as e:

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -503,6 +504,45 @@ def test_whisper_falls_back_to_the_cpu_when_cuda_fails(monkeypatch, tmp_path):
     assert devices == ["cuda", "cpu"]
     assert asr._whisper_cuda_failed
     assert asr._whisper_device_and_compute_type() == ("cpu", "int8")
+
+
+def _fake_cublas_package(monkeypatch, folder):
+    spec = SimpleNamespace(submodule_search_locations=[str(folder)])
+    monkeypatch.setattr(asr.sys, "platform", "win32")
+    monkeypatch.setattr(asr.importlib.util, "find_spec", lambda name: spec)
+
+
+def test_cublas_loads_from_the_pip_package(monkeypatch, tmp_path):
+    """CTranslate2 opens cublas64_12.dll by name, and Windows doesn't look in
+    the folder nvidia-cublas-cu12 installs to."""
+    dll = tmp_path / "bin" / "cublas64_12.dll"
+    dll.parent.mkdir()
+    dll.write_bytes(b"")
+    _fake_cublas_package(monkeypatch, tmp_path)
+    loaded = []
+    monkeypatch.setattr(asr.ctypes, "CDLL", loaded.append)
+    assert asr._load_cublas()
+    assert loaded == [str(dll)]
+
+
+def test_a_missing_or_broken_cublas_is_not_an_error(monkeypatch, tmp_path):
+    _fake_cublas_package(monkeypatch, tmp_path)
+    assert not asr._load_cublas()  # the package without its DLL
+
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cublas64_12.dll").write_bytes(b"")
+
+    def broken(path):
+        raise OSError("not a valid Win32 application")
+
+    monkeypatch.setattr(asr.ctypes, "CDLL", broken)
+    assert not asr._load_cublas()
+
+    def no_nvidia(name):
+        raise ModuleNotFoundError("No module named 'nvidia'")
+
+    monkeypatch.setattr(asr.importlib.util, "find_spec", no_nvidia)
+    assert not asr._load_cublas()
 
 
 def test_a_cpu_failure_is_not_retried(monkeypatch, tmp_path):

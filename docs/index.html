@@ -773,7 +773,7 @@ sudo dnf install espeak-ng</pre>
         <div class="req reveal">
           <div><h4>Python 3.11+</h4><p>The only hard version requirement.</p></div>
           <div><h4>eSpeak NG</h4><p>Kokoro needs it to turn text into phonemes. Install it before the first run.</p></div>
-          <div><h4>A GPU is optional</h4><p>Everything runs on the CPU. Options &gt; Device picks CUDA when PyTorch finds one.</p></div>
+          <div><h4>A GPU is optional</h4><p>Everything runs on the CPU. Options &gt; Device picks CUDA when PyTorch finds one. On Windows, Whisper also needs <code>pip install nvidia-cublas-cu12</code> to use it.</p></div>
           <div><h4>First use downloads models</h4><p>Kokoro, Audio8 and LuxTTS come from Hugging Face. Only model files are downloaded, never code. The app's Whisper is about 1.6 GB and asks before it downloads. LuxTTS downloads its own smaller Reference transcriber; see <a class="link" href="settings.html#luxtts">optional installation and setup</a>.</p></div>
           <div><h4>Smaller or offline transcription</h4><p>Copy <code>.env.example</code> to <code>.env</code>. Set <code>WHISPER_MODEL</code> to <code>small</code>, <code>base</code> or <code>tiny</code>, or <code>VOSK_MODEL_PATH</code> to use Vosk.</p></div>
           <div><h4>Kokoro is optional</h4><p>Without the <code>kokoro</code> package and eSpeak NG the app still runs Audio8 and the test engine. A Kokoro project opens and plays its audio but doesn't generate.</p></div>

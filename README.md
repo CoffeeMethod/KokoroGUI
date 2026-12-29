@@ -40,7 +40,7 @@ The [docs site](https://coffeemethod.github.io/KokoroGUI/) walks through each wo
 -   [Pokka](docs/settings.html#pokka) as an optional engine: 25 languages, 40 voices and voice cloning, faster than real time on a CPU
 -   Find and replace, several clips selected at once, guide takes, filler word removal and 0.5x to 2x playback
 -   Audio8 runs on code kept in this repository, and every dependency is pinned to a version at least 30 days old (except the optional Pokka)
--   Fixes: imported chapters no longer render as silence, a second Auto-split keeps your clips' settings, Whisper runs on Python 3.12 and later, File > New no longer crashes
+-   Fixes: imported chapters no longer render as silence, a second Auto-split keeps your clips' settings, Whisper runs on Python 3.12 and later and can use an NVIDIA card on Windows, File > New no longer crashes
 -   A tooltip on every control, and the window in Spanish, French, Portuguese, Japanese, Chinese or Hindi (Options > Language)
 
 The [changes page](docs/changes.html) lists everything, with what each update does to existing projects.
