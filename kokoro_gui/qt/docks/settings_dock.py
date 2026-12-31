@@ -47,7 +47,7 @@ Above the form, an Engine row (grill EN1, UI16), so an engine and its
 voice are picked in one place. In "character" mode it sets the character's
 engine (`app.set_character_engine`, through `QTimer.singleShot(0, ...)`
 since that rebuilds this dock's form); in "clip" mode it does the same for
-the clip's character. In "none" mode it's "Engine for new characters",
+the clip's character. In "none" mode it's "Model for new characters",
 `settings["default_engine"]`, and the form below shows that engine's
 defaults (`shown_backend()`), which is what a new character gets.
 Character-scope edits go through `app.commit_character_edit`, so a linked
@@ -103,6 +103,7 @@ from kokoro_gui.qt import fx_resolve, scope_target, spec
 from kokoro_gui.qt.docks.scope_fields import (
     MIXED, MIXED_LABEL, MixedCheckBox, MixedSpinBox, ScopeFields, common_value, mark_mixed,
 )
+from kokoro_gui.qt.model_picker import ModelCombo
 from kokoro_gui.qt.schema_form import SchemaFormWidget
 
 # Keys tracked in the internal "none"-state cache/live-widget snapshot that
@@ -192,10 +193,9 @@ class SettingsDock(QDockWidget):
         self.engine_row = engine_row = QWidget()
         engine_form = QFormLayout(engine_row)
         engine_form.setContentsMargins(0, 0, 0, 0)
-        self.engine_label = QLabel(tr("Engine:"))
-        self.engine_combo = QComboBox()
-        for label, engine_id in self.app.engine_choices():
-            self.engine_combo.addItem(label, engine_id)
+        self.engine_label = QLabel(tr("Model:"))
+        self.engine_combo = ModelCombo(self.app)
+        self.engine_combo.fill(self.app.engine_choices())
         self.engine_combo.activated.connect(lambda _i: self._on_engine_picked())
         engine_form.addRow(self.engine_label, self.engine_combo)
         self.schema_layout.addWidget(engine_row)
@@ -386,7 +386,7 @@ class SettingsDock(QDockWidget):
             return ""
         name = scope_target.shorten(character.name)
         note = scope_target.library_note(self.app, character)
-        return tr("Engine changes the character {name}, so every clip of {name} follows. {note}",
+        return tr("Model changes the character {name}, so every clip of {name} follows. {note}",
                   name=name, note=note).strip()
 
     def _inherited_from(self) -> str:
@@ -509,19 +509,19 @@ class SettingsDock(QDockWidget):
         if self._mode in ("character", "clip"):
             character = self._scope_character()
             engine_id = (character.backend_id if character is not None else None) or DEFAULT_ENGINE_ID
-            label, enabled = tr("Engine:"), character is not None
-            tip = (tr("The engine this character speaks with.") if self._mode == "character"
-                   else tr("The engine this clip's character speaks with. Every clip of the character follows."))
+            label, enabled = tr("Model:"), character is not None
+            tip = (tr("The model this character speaks with.") if self._mode == "character"
+                   else tr("The model this clip's character speaks with. Every clip of the character follows."))
             if self.several and character is None:
                 shared = common_value(self._targets, self._clip_engine_id)
                 engine_id = None if shared is MIXED else shared
                 tip = (tr("The selected clips have different characters. "
-                          "Select one character's clips to change its engine."))
+                          "Select one character's clips to change its model."))
             elif character is None:
-                tip = tr("This clip has no character. Assign one to pick its engine.")
+                tip = tr("This clip has no character. Assign one to pick its model.")
         else:
-            engine_id, label, enabled, tip = (self.app.default_engine_id, tr("Engine for new characters:"), True,
-                                              tr("The engine a new character gets. The fields below are its defaults."))
+            engine_id, label, enabled, tip = (self.app.default_engine_id, tr("Model for new characters:"), True,
+                                              tr("The model a new character gets. The fields below are its defaults."))
         self.engine_label.setText(label)
         self.engine_combo.setEnabled(enabled)
         self.engine_combo.setToolTip(tip)

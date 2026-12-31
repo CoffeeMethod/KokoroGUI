@@ -86,6 +86,7 @@
       <div class="toc">
         <a href="#engine-picker">Options menu</a>
         <a href="#transcript">Transcript</a>
+        <a href="#models">Models</a>
         <a href="#characters">Characters</a>
         <a href="#settings-dock">Voice &amp; Clip tab</a>
         <a href="#project-clip">Clip fields</a>
@@ -116,7 +117,7 @@
       <div class="prose reveal">
         <h2><span class="idx">Options menu</span>Engines, device, theme</h2>
         <p><strong>Options &gt; Settings&hellip;</strong> (Ctrl+,) opens the <a class="link" href="#settings-window">Settings window</a>: everything about the program and the project, as opposed to a voice. The Voice &amp; Clip tab keeps only what a voice sounds like.</p>
-        <p><strong>Each character picks its engine</strong>, in the Voice &amp; Clip tab's Engine row or in Edit &gt; Characters, so one project can mix Kokoro, Audio8 and LuxTTS voices; every engine a character uses stays loaded. The selected clip's character (or the first character, with nothing selected) decides what the Voice &amp; Clip tab's fields look like and which editor the Voices tab opens on (Mixing for Kokoro, References for Audio8 and LuxTTS); the Voices tab's own Engine box opens another engine's editor without changing a character. Everything below is written per-engine where they differ.</p>
+        <p><strong>Each character picks its engine</strong>, in the Voice &amp; Clip tab's Model row or in Edit &gt; Characters, so one project can mix Kokoro, Audio8 and LuxTTS voices; every engine a character uses stays loaded. The selected clip's character (or the first character, with nothing selected) decides what the Voice &amp; Clip tab's fields look like and which editor the Voices tab opens on (Mixing for Kokoro, References for Audio8 and LuxTTS); the Voices tab's own Model box opens another engine's editor without changing a character. Everything below is written per-engine where they differ.</p>
         <p>Language, the default voice, an engine's own Model fields and its Parallel threads are kept per engine, so characters using different engines each generate with their own. An engine this install doesn't have shows as "(not installed)": its characters keep it, their clips play and don't generate. Without the <code>kokoro</code> package the app runs Audio8, LuxTTS (with its optional dependencies) and Dummy.</p>
         <p><strong>Options &gt; Device</strong> picks CPU / CUDA / Auto for Kokoro and LuxTTS (the first line, &ldquo;Detected&rdquo;, names what torch found: a CUDA card, an Apple GPU or the CPU. The engines use CUDA or the CPU only, so an Apple GPU is listed but not used. The CUDA entry is greyed out when torch reports no device) and re-initializes the engine. <strong>Options &gt; Theme</strong> switches between the dark (default) and light palettes. The checkable entries under them are whether copying text carries its character and FX along, whether a paste splits off its own run, the <a class="link" href="#transcript">Transcript details</a> submenu, <strong>Spellcheck</strong> (a wavy underline under words the dictionary doesn't know, in each clip's character's language, off by default) and <a class="link" href="#jit">JIT streaming</a> for projects with no clips. The welcome dialog's "Show at startup" box is the one launch setting that isn't here; it lives on the dialog itself (File &gt; Welcome…).</p>
       </div>
@@ -127,9 +128,19 @@
     <div class="wrap">
       <div class="prose reveal">
         <h2><span class="idx">Transcript tab</span>The transcript</h2>
-        <p>The transcript is a highlighting editor over the project's text, not a plain input field. Two combos sit above it: <strong>Character</strong> and <strong>FX</strong>, both reflecting the clip under the caret. Changing Character reassigns the selection (or the caret's whole clip, or its line for untagged text); changing FX sets a named FX override on the caret's clip, undoable like everything else. The left gutter names the speaker once per character/FX change (<code>Narrator</code> on one line, <code>FX: Echo</code> under it) and shows a small play button beside each stale clip that generates just that clip. Stale text is dash-underlined; a stale clip with a target duration whose text reads longer than the target gets a wavy amber or red underline instead (see Target (s) below). Thin rules mark clip boundaries and where Auto-split would cut. <strong>Options &gt; Transcript details &gt; Show details</strong> (off by default) adds more: every other segment of a clip in a lighter tint, a grey bar where a segment ends at a pause and an amber one where it had to end between two words, a dotted line over text the Lexicon rewrites, the gap before each clip on its rule, a status dot and length per clip in the gutter, and a line under the editor describing the clip under the caret. Hover a segment or a rewrite for details. Each of the four overlays (Segment boundaries, Clip info, Lexicon rewrites, Gaps) has its own toggle in the submenu. A music bed's line holds its file name and can't be edited; delete the whole line to remove the bed.</p>
+        <p>The transcript is a page you write on. The left margin names the speaker beside the text, with the clip's own speed, pitch and volume and its FX under the name when there is room, and a round arrow beside each stale clip that generates just that clip. Text nobody speaks yet says "Who?".</p>
+        <p><strong>Picking who speaks.</strong> There are four ways, and all of them undo:</p>
+        <ul>
+          <li>Highlight words and click a name in the bar that appears. A highlight that stops inside a word takes the whole word. Hold Alt to take only the highlighted letters.</li>
+          <li>Right-click a line or a highlight and pick a name.</li>
+          <li>Type <code>@</code> at the start of a word and pick from the list. Typing narrows it, Enter picks, and a name that doesn't exist yet makes a new character. The whole line goes to that character. On an empty line the character waits for what you type next.</li>
+          <li>Click the name in the margin to give away the whole clip, or use the Character box above the page.</li>
+        </ul>
+        <p><strong>The right-click menu</strong> also holds the clip's own speed, pitch, volume, FX and variant. They apply to every clip the highlight touches, and the button under them goes back to the character's settings. Below those are Move timeline here, Play from here, Generate, and Edit for the character.</p>
+        <p><strong>The bar above the page</strong> shows the character and FX of the clip the caret is in. Changing Character reassigns the highlight, else the caret's whole clip, else its line; changing FX sets a named FX override on the caret's clip. <strong>Colors</strong> turns the tint of each character's text on or off. <strong>Click moves timeline</strong> (off at first) makes a plain click on a word put the playhead there; Ctrl+click does it either way. In a clip with no audio yet the spot is an estimate. Both are in the Options menu too. <strong>Characters...</strong> opens the <a class="link" href="#characters">Characters window</a>.</p>
+        <p> Stale text is dash-underlined; a stale clip with a target duration whose text reads longer than the target gets a wavy amber or red underline instead (see Target (s) below). Thin rules mark clip boundaries and where Auto-split would cut. <strong>Options &gt; Transcript details &gt; Show details</strong> (off by default) adds more: every other segment of a clip in a lighter tint, a grey bar where a segment ends at a pause and an amber one where it had to end between two words, a dotted line over text the Lexicon rewrites, the gap before each clip on its rule, a status dot and length per clip in the margin, and a line under the page describing the clip under the caret. Hover a segment or a rewrite for details. Each of the four overlays (Segment boundaries, Clip info, Lexicon rewrites, Gaps) has its own toggle in the submenu. A music bed's line holds its file name and can't be edited; delete the whole line to remove the bed.</p>
         <p> Every run of text is colored by its assigned character and FX, so the boundaries between speakers and effects are visible at a glance, without reading the inline <a href="scripting.html" class="link"><code>[Speaker:FX]:</code></a> syntax.</p>
-        <p>Selecting a range and opening the Characters menu reassigns that range's character/FX directly. Placing the caret inside an existing run instead shows that run's voice and FX in the Voice &amp; Clip tab. Copying a range carries its character/FX metadata with it; pasting into a run belonging to a different character splits the paste into its own run rather than silently overwriting the destination's assignment, unless "character/FX paste splits" is turned off, in which case a paste inherits whatever it lands on.</p>
+        <p>Placing the caret inside an existing run instead shows that run's voice and FX in the Voice &amp; Clip tab. Copying a range carries its character/FX metadata with it; pasting into a run belonging to a different character splits the paste into its own run rather than silently overwriting the destination's assignment, unless "character/FX paste splits" is turned off, in which case a paste inherits whatever it lands on.</p>
         <p><strong>Find and replace.</strong> Ctrl+F (Edit &gt; Find) opens a bar under the transcript with Match case and Whole word, a count of the matches and Previous and Next (F3 and Shift+F3 work too). Ctrl+H adds the Replace field. The search covers the transcript on screen and every subproject that is open, and the bar lists the other projects' matches. Replace all is one undo step per project and says first how many clips it will turn stale.</p>
       </div>
     </div>
@@ -154,7 +165,7 @@
       </div>
       <p class="dek" style="margin-top:1rem;">Speed and the Audio fields can vary per clip or character. Kokoro voices can also be picked here; Reference engines show a read-only Voice label and use Voices to assign a saved Reference to the character. Language and an engine's Model fields (Audio8's and LuxTTS's sampling knobs) are shown disabled, not hidden, while a clip or character is selected, since they only apply to the whole document. Segmentation, output format, threads and the caches aren't here at all: they're program settings, in the <a class="link" href="#settings-window">Settings window</a>.</p>
       <p class="dek" style="margin-top:1rem;">With a clip selected, a value set on the clip itself is bold and marked "(clip)" at its label, and the line under the header lists them. Everything else comes from the clip's character or the defaults; the label's tooltip says which. An edit to a character that is in your library says so before you make it, since every project that uses the character changes.</p>
-      <p class="dek" style="margin-top:1rem;">Above the fields, the <strong>Engine</strong> row: with a character selected it sets that character's engine (refused while a job runs; the voice stays if the new engine has one by that name, else it becomes the new engine's default); with a clip selected it does the same for the clip's character, so every clip of that character follows; with nothing selected it is "Engine for new characters", the engine Add in Edit &gt; Characters and subtitle import give a new character, and the Language and Voice under it switch to that engine's defaults, the voice a new character starts with. Picking an engine and then a voice is one stop.</p>
+      <p class="dek" style="margin-top:1rem;">Above the fields, the <strong>Model</strong> row: with a character selected it sets that character's model (refused while a job runs; a cloned voice goes along to another model that clones, any other voice stays if the new model has one by that name, else it becomes the new model's default); with a clip selected it does the same for the clip's character, so every clip of that character follows; with nothing selected it is "Model for new characters", the model Add in Edit &gt; Characters and subtitle import give a new character, and the Language and Voice under it switch to that model's defaults, the voice a new character starts with. The list has your favorites from <a class="link" href="#models">Options &gt; Models</a> first.</p>
       <p class="dek" style="margin-top:1rem;">The fields below depend on the selected engine; its Model fields appear only for that engine. Language, Voice (with nothing selected) and Model fields are remembered per engine. <a class="link" href="#luxtts">LuxTTS settings</a> are listed below.</p>
       <div class="table-wrap reveal">
         <table class="ref">
@@ -352,7 +363,7 @@
             <tr><td>Speed</td><td>The box after Loop: 0.5x to 2x, with the voices keeping their pitch. <code>]</code> and <code>[</code> step it with the timeline focused, and <code>L</code> steps 1x, 1.5x, 2x while playing. Playback only: export never uses it. Kept with your settings, not in the project.</td></tr>
             <tr><td>Rec</td><td>Opens Record guide take for the selected clip, the same window as the block menu's Record guide take... and <code>R</code> on the timeline. Pick an input and a pre-roll (0 to 3 s), press Record, read the line after the three beeps, then Stop. The take becomes the clip's active take, without the beeps, and the clip never turns stale while it is. The file goes into the project's <code>audio/imported/</code> folder.</td></tr>
             <tr><td>Position readout</td><td>mm:ss.t, or <code>HH:MM:SS:FF</code> timecode when Options &gt; Settings&hellip; &gt; Timeline &gt; Show timecode is on, at the frame rate and start time set there. 29.97 and 59.94 can be drop-frame.</td></tr>
-            <tr><td>Word highlight</td><td>While playing, the transcript underlines the word being spoken. Ctrl+click a word to jump there.</td></tr>
+            <tr><td>Word highlight</td><td>While playing, the transcript underlines the word being spoken. Ctrl+click a word to jump there, or turn on Click moves timeline and just click it.</td></tr>
             <tr><td>Pause / Resume</td><td>Next to Cancel. Pause stops the generation queue after the batch that is running, and the button becomes Resume. Cancel stops the running batch and cancels everything still queued. Both are greyed out when nothing is queued.</td></tr>
             <tr><td>Queue tab</td><td>One row per queued batch or subproject with its clip count, state and time left. Drag a queued row to reorder it, or right-click it for Move to top and Remove. Pause / Resume and Cancel all act on the whole queue. After a restart that left work queued, the button reads "Resume generating N clips". A project you opened another one over keeps generating in the background: its rows are greyed and marked "(in another project)", and the progress bar reads "Book A: 40/300 in background" while one of them runs.</td></tr>
             <tr><td>Preview</td><td>Speaks the selected text, else the transcript, else a sample line, as the active character with the default FX, and changes nothing in the project. Plain text is read up to 500 characters; tagged text up to 500 of each of its first two parts. The line under the buttons says what it would speak and as whom. It never plays the timeline's audio; Play does.</td></tr>
@@ -380,29 +391,54 @@
     </div>
   </section>
 
-  <section class="doc-section" id="characters">
+  <section class="doc-section" id="models">
     <div class="wrap">
-      <h2><span class="idx">Edit &gt; Characters</span>Characters</h2>
-      <p class="dek">A character is a name, a highlight color, an engine, a voice and an FX. Every clip belongs to one. A character still used by clips can't be removed.</p>
+      <h2><span class="idx">Options &gt; Models</span>Models</h2>
+      <p class="dek">Every model the app knows, in three groups. Favorites come first in every model picker, the others are under More models, and hidden ones are listed only here. A character that uses a hidden model keeps it.</p>
       <div class="table-wrap reveal">
         <table class="ref">
-          <caption>Characters dialog</caption>
-          <thead><tr><th>Field or button</th><th>What it does</th></tr></thead>
+          <caption>The Models window</caption>
+          <thead><tr><th>Control</th><th>What it does</th></tr></thead>
           <tbody>
-            <tr><td>Name / Color</td><td>The name <code>[Name]:</code> tags match, and the tint its text and clips get. The color picker's presets are the eight default character colors.</td></tr>
-            <tr><td>Engine</td><td>Kokoro, Audio8 or LuxTTS (and any plugin engine). One project can mix them. The Voice &amp; Clip and Voices tabs follow the selected clip's character. A new character gets the Voice &amp; Clip tab's "Engine for new characters" (its Engine row with nothing selected). An engine that isn't installed shows as "(not installed)".</td></tr>
-            <tr><td>Voice / FX</td><td>A Kokoro voice or Mix, or an Audio8 or LuxTTS Reference; and the FX every clip of this character plays through unless it has its own.</td></tr>
-            <tr><td>Preview</td><td>Plays the character as the dialog has it now, including a voice or engine you just changed. It speaks the start of the character's last clip (up to 200 characters, cut at a sentence end), or the engine's sample sentence when it has no clip. A character with variants gets a box beside the button to hear one variant's Reference instead. Greyed out while it generates.</td></tr>
-            <tr><td>Variants <span class="engine-note">Audio8 and LuxTTS</span></td><td>Named alternative References, such as "angry" or "whisper". The transcript's Variant box picks one per clip.</td></tr>
-            <tr><td>Scope</td><td>Global lives in the character library (<code>characters/</code>), and every project that links it follows its voice, FX, color, engine and variants. Project belongs to the top-level project and is shared by its subprojects. Local belongs to this file only. A project always keeps its own copy, so it opens on a machine whose library lacks the character; the dialog then says "Library (not found here)".</td></tr>
-            <tr><td>Promote to Library / Promote to Project</td><td>Turns a local character into a library entry, or, inside a subproject, shares it with the whole project.</td></tr>
-            <tr><td>Export... / Import...</td><td>Moves characters to or from another machine as a <code>.kgshare</code> file, with the FX and voice files they use. Import adds to the library and asks what to do where a name is taken.</td></tr>
-            <tr><td>Rename in library</td><td>Each project keeps its own name for a library character. This copies this project's name to the library entry.</td></tr>
-            <tr><td>Add &gt; From library...</td><td>Brings library characters into the project. File &gt; New starts with every library character.</td></tr>
+            <tr><td>Star / Favorite</td><td>Puts the model first in the pickers, in the order you starred them.</td></tr>
+            <tr><td>Hide from pickers</td><td>Lists the model only here.</td></tr>
+            <tr><td>Characters on this model</td><td>Who uses it in the open projects and your library. Double-click one in this project to edit it.</td></tr>
+            <tr><td>Voice of / Against</td><td>The character whose cloned voice to compare, and the other model. Both need an installed model that clones voices, and a character that speaks with a Reference.</td></tr>
+            <tr><td>Says</td><td>What both models say. It starts as the character's last line; type any sentence up to 500 characters. Reset goes back.</td></tr>
+            <tr><td>Play</td><td>Makes the audio the first time, then plays the same audio until you change the sentence, the character or the model's settings. The first use of a model loads it, and downloads it if needed. A loaded model stays in memory until you close the app.</td></tr>
+            <tr><td>Use for</td><td>Gives the character this model. Its Reference and its variants' References are copied over, and its clips have to be generated again.</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="dek" style="margin-top:1.2rem;"><strong>Undo and redo</strong> (Edit menu or the usual shortcuts) cover typing, character and FX assignments, clip moves, FX overrides, track controls, fades, takes, statuses, markers the Voice &amp; Clip tab's clip fields and the Settings window's project values. Typing undoes like a text editor; everything else has its own history, and Undo reverts whichever happened last.</p>
+    </div>
+  </section>
+
+  <section class="doc-section" id="characters">
+    <div class="wrap">
+      <h2><span class="idx">Edit &gt; Characters</span>Characters</h2>
+      <p class="dek">A character is a name, a highlight color, an engine, a voice and an FX. Every clip belongs to one. The window stays open beside the transcript, so you can click a line, change its character and hear the result without closing anything. The list on the left shows each character's voice and how many clips it speaks, and the box above it finds one by name or voice.</p>
+      <div class="table-wrap reveal">
+        <table class="ref">
+          <caption>Characters window</caption>
+          <thead><tr><th>Field or button</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td>Name / Color</td><td>The name <code>[Name]:</code> tags match, and the tint its text and clips get. The color picker's presets are the eight default character colors.</td></tr>
+            <tr><td>Model</td><td>The model that speaks the character: your favorites, then the rest under More models. <a class="link" href="#models">Manage models...</a> opens the Models window. One project can mix them. The Voice &amp; Clip and Voices tabs follow the selected clip's character. A new character gets the Voice &amp; Clip tab's "Model for new characters" (its Model row with nothing selected). A model that isn't installed shows as "(not installed)".</td></tr>
+            <tr><td>Voice / FX</td><td>A Kokoro voice or Mix, or an Audio8 or LuxTTS Reference, picked from a list: the voices for the engine's current language and your own first, then its other languages. FX is the one every clip of this character plays through unless it has its own.</td></tr>
+            <tr><td>Speed / Pitch / Volume</td><td>The character's own, for every clip that doesn't set its own. The Voice &amp; Clip tab edits the same values when a track's name is selected. Speed is hidden for an engine that has none.</td></tr>
+            <tr><td>Try voices...</td><td>Lists every voice of the character's engine. The arrow plays that voice on the line above the list, which starts as the character's last line and can be any text. Use makes it the character's voice. A voice has to generate the line first, so its first play takes a moment.</td></tr>
+            <tr><td>Remove</td><td>Takes the character out of the project. If it has clips, you pick who speaks them from now on. The clips keep their own settings, notes and takes. One undo brings it all back.</td></tr>
+            <tr><td>Preview</td><td>Plays the character as the window has it now, including a voice or engine you just changed. It speaks the start of the character's last clip (up to 200 characters, cut at a sentence end), or the engine's sample sentence when it has no clip. A character with variants gets a box beside the button to hear one variant's Reference instead. Greyed out while it generates.</td></tr>
+            <tr><td>Variants <span class="engine-note">Audio8 and LuxTTS</span></td><td>Named alternative References, such as "angry" or "whisper". The transcript's Variant box picks one per clip.</td></tr>
+            <tr><td>Scope</td><td>Global lives in the character library (<code>characters/</code>), and every project that links it follows its voice, FX, color, engine and variants. Project belongs to the top-level project and is shared by its subprojects. Local belongs to this file only. A project always keeps its own copy, so it opens on a machine whose library lacks the character; the window then says "Library (not found here)".</td></tr>
+            <tr><td>Promote to Library / Promote to Project</td><td>Turns a local character into a library entry, or, inside a subproject, shares it with the whole project.</td></tr>
+            <tr><td>More &gt; Export... / Import...</td><td>Moves characters to or from another machine as a <code>.kgshare</code> file, with the FX and voice files they use. Import adds to the library and asks what to do where a name is taken.</td></tr>
+            <tr><td>Rename in library</td><td>Each project keeps its own name for a library character. This copies this project's name to the library entry.</td></tr>
+            <tr><td>New character &gt; From library...</td><td>Brings library characters into the project. File &gt; New starts with every library character.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="dek" style="margin-top:1.2rem;"><strong>Undo and redo</strong> (Edit menu or the usual shortcuts) cover typing, character and FX assignments, edits to a character (not its engine), clip moves, FX overrides, track controls, fades, takes, statuses, markers, the Voice &amp; Clip tab's clip fields and the Settings window's project values. Typing undoes like a text editor; everything else has its own history, and Undo reverts whichever happened last.</p>
     </div>
   </section>
 
@@ -580,7 +616,7 @@
 
   <section class="doc-section" id="mixing">
     <div class="wrap">
-      <p class="dek">The Voices tab's <strong>Engine</strong> box, at the top of either editor, lists the engines that have one. It follows the selected character; pick another to edit that engine's voices without touching a character, and the next selection puts it back. A saved or deleted voice shows up in the Voice &amp; Clip tab's and Edit &gt; Characters' voice lists at once.</p>
+      <p class="dek">The Voices tab's <strong>Model</strong> box, at the top of either editor, lists the engines that have one. It follows the selected character; pick another to edit that engine's voices without touching a character, and the next selection puts it back. A saved or deleted voice shows up in the Voice &amp; Clip tab's and Edit &gt; Characters' voice lists at once.</p>
       <h2><span class="idx">Voices tab · Kokoro</span>Mixing <span class="engine-note">Kokoro characters</span></h2>
       <div class="table-wrap reveal">
         <table class="ref">

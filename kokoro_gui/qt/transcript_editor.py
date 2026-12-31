@@ -86,16 +86,18 @@ from typing import Callable, Optional
 
 from PySide6.QtCore import QEvent, QMimeData, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import (
-    QColor, QDragLeaveEvent, QFont, QKeySequence, QPainter, QPen, QPolygon, QSyntaxHighlighter, QTextCharFormat,
-    QTextCursor,
+    QAction, QColor, QContextMenuEvent, QDragLeaveEvent, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QPolygon, QSyntaxHighlighter,
+    QTextBlockFormat, QTextCharFormat, QTextCursor,
 )
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QMenu, QTextEdit, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QTextEdit, QToolTip, QWidget, QWidgetAction
 
 from kokoro_gui.daw import fit as fit_ops
 from kokoro_gui.daw import derived, imported, segment_view, spell, textsearch
 from kokoro_gui.daw.auto_split import plan_auto_split_clips
 from kokoro_gui.daw.undo import ApplyWordsCommand, AssignCharacterCommand, TextEditCommand
+from kokoro_gui.daw.wordspan import whole_words
+from kokoro_gui.engine.presets import ALLOWED_PRESET_KEYS
 from kokoro_gui.engine.segmenting import PAUSE, WORD
 from kokoro_gui.engine.text_extraction import parse_tag_content, tag_overrides
 from kokoro_gui.i18n import N_, tr
@@ -103,6 +105,10 @@ from kokoro_gui.qt import clone_from_recording
 from kokoro_gui.qt import project as project_io
 from kokoro_gui.qt import theme
 from kokoro_gui.qt.fx_presets import list_fx_preset_names
+from kokoro_gui.qt.speaker_tools import (
+    MENU_CHARACTERS, ClipSettingsPanel, HighlightBar, SpeakerPicker, add_character_actions, exact_letters, heading,
+    short_name,
+)
 from kokoro_gui.qt.undo_coordinator import UndoCoordinator
 
 # Same tag syntax kokoro_gui.engine.text_extraction._SPEAKER_FX_TAG_PATTERN
@@ -111,13 +117,26 @@ from kokoro_gui.qt.undo_coordinator import UndoCoordinator
 # the line, as a whole, OPENS with a tag (see _try_recognize_shorthand_line).
 _SHORTHAND_LINE_PATTERN = re.compile(r"^\[([^\]\n]{1,100})\]:\s*")
 
-GUTTER_WIDTH_PX = 140
+GUTTER_WIDTH_PX = 160
+# The page: the margin and the text together, centered in a wider dock, and
+# the space around and between its lines.
+PAGE_MAX_PX = 960
+PAGE_MARGIN_PX = 18
+LINE_HEIGHT_PERCENT = 125
+PARAGRAPH_GAP_PX = 7
+# The color dot before a name in the margin, and the room it takes.
+NAME_DOT_PX = 9
+NAME_DOT_INDENT_PX = 15
+# How far a second row under a name may reach into the next line's top.
+ROW_SLACK_PX = 3
+# What follows an `@` is a name being typed up to this many characters.
+MENTION_MAX_CHARS = 40
 # Character highlights tint the text rather than paint over it, so the
 # same hex reads on the light and the dark panel.
-HIGHLIGHT_ALPHA = 90
+HIGHLIGHT_ALPHA = 72
 # Transcript details: every other segment of a clip in a lighter tint, and
 # the width of the bar at a pause or forced cut.
-SEGMENT_ALT_ALPHA = 45
+SEGMENT_ALT_ALPHA = 36
 SEGMENT_MARK_WIDTH_PX = 2
 # How far below a line's top the lexicon-rewrite dots run.
 REWRITE_MARK_INSET_PX = 4
@@ -127,6 +146,7 @@ STATUS_DOT_PX = 6
 STATUS_DOT_INDENT_PX = 8
 GUTTER_BUTTON_PX = 16
 SPLIT_RULE_DEBOUNCE_MS = 150
+SPLIT_RULE_ALPHA = 120
 # Qt's own context menu entries, by object name.
 _EDIT_TIPS = {
     "edit-undo": N_("Undo the last edit."), "edit-redo": N_("Redo the edit you undid."),
@@ -141,6 +161,28 @@ IMPORTED_UNDERLINE_ALPHA = 110
 # A clipboard's timed-words payload bigger than this is ignored.
 MAX_WORDS_PAYLOAD_BYTES = 16 * 1024 * 1024
 UNTIMED_TOOLTIP = N_("No character: this text has no audio. Assign a character to generate it.")
+
+
+def own_settings(clip) -> list:
+    """The settings a clip has of its own instead of its character's, by
+    `overrides` key ("fx_preset" also for FX values without a name)."""
+    overrides = clip.overrides or {}
+    keys = [key for key in sorted(ALLOWED_PRESET_KEYS | {"variant"}) if overrides.get(key) is not None]
+    if clip.fx_override and "fx_preset" not in keys:
+        keys.append("fx_preset")
+    return keys
+
+
+def own_settings_text(clip) -> str:
+    """The clip's own speed, pitch and volume for the margin: "1.10x, +2 st"."""
+    overrides = clip.overrides or {}
+    parts = []
+    for key, show in (("speed", lambda v: f"{v:.2f}x"), ("pitch", lambda v: tr("{pitch} st", pitch=f"{v:+g}")),
+                      ("volume", lambda v: f"{v:.0%}")):
+        value = overrides.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            parts.append(show(value))
+    return ", ".join(parts)
 
 
 def _is_word_entry(word) -> bool:
@@ -191,8 +233,11 @@ class ClipHighlighter(QSyntaxHighlighter):
 
     def __init__(self, qt_text_document, daw_document_provider: Callable[[], object],
                  details_provider: Optional[Callable[[], dict]] = None,
-                 spell_provider: Optional[Callable[[object], object]] = None):
+                 spell_provider: Optional[Callable[[object], object]] = None,
+                 colors_provider: Optional[Callable[[], bool]] = None):
         super().__init__(qt_text_document)
+        # Options > Character colors in the transcript.
+        self._colors_provider = colors_provider or (lambda: True)
         self._daw_document_provider = daw_document_provider
         self._details_provider = details_provider or (lambda: {})
         # `spell_provider(character)` is the `daw.spell.Dictionary` for the
@@ -346,6 +391,7 @@ class ClipHighlighter(QSyntaxHighlighter):
         dirty = self.dirty_ids()
         rate_levels = self.rate_levels()
         pal = theme.current()
+        colors = self._colors_provider()
         runs = []
         for run, run_start, run_end in daw_doc.index().runs_in(block_start, block_end):
             if run.clip_id is None:
@@ -357,14 +403,14 @@ class ClipHighlighter(QSyntaxHighlighter):
             if hi <= lo:
                 continue
             placeholder = run.kind == "placeholder"
-            color = character.highlight_color if character is not None and not placeholder else None
+            color = character.highlight_color if colors and character is not None and not placeholder else None
             underline = None
             if clip is not None and clip.id in rate_levels:
                 underline = ("wave", rate_levels[clip.id])
             elif clip is not None and clip.id in dirty:
                 underline = ("dash",)
             shades = ()
-            if character is not None and clip is not None and not placeholder:
+            if color is not None and clip is not None:
                 shades = self._shade_spans(clip, block_start, block_start + lo, block_start + hi)
             runs.append((lo, hi, placeholder, color, underline, shades))
         words = tuple(self._spans_in(self.word_spans(), block_start, block_end))
@@ -483,12 +529,18 @@ def placeholder_label(clip) -> str:
 
 
 class TranscriptGutter(QWidget):
-    """Left gutter beside the transcript editor (TE3, reshaped by UI3).
-    Shows the character name and, on a second line, the resolved FX preset
-    wherever the `(character, fx)` pair changes from the previous line,
-    and a small play button beside each dirty clip's first visible line.
-    Labels open a character picker for the clicked clip; the button runs a
-    scoped Generate for that one clip.
+    """The page's left margin (TE3, reshaped by UI3 and the page look, PG37).
+    Shows the character's color dot and name and, on a second line, the
+    clip's own settings and resolved FX, wherever they change from the
+    previous line, and a round arrow beside each dirty clip's first visible
+    line. Labels open a character picker for the clicked clip; the arrow runs
+    a scoped Generate for that one clip.
+
+    A speaker that takes over partway through a line gets a smaller label
+    under the line's first one when there is room. Text nobody speaks says
+    "Who?" where it starts and on the caret's line; a click picks a speaker
+    for that line. An empty line shows the speaker picked for it before it
+    has text (`TranscriptEditor.pending_speaker`).
 
     Imported recordings (phase 5 P3): a recording clip is never stale, so it
     gets a play-only button instead (outlined, where Generate's is filled)
@@ -511,7 +563,12 @@ class TranscriptGutter(QWidget):
         self._play_rects: list = []  # [(QRect, clip_id)]
         self._mark_rects: list = []  # [(QRect, line_start, line_end)]
         self._info_rects: list = []  # [(QRect, clip_id)]
+        self._inline_rects: list = []  # [(QRect, start, end)] speakers that start mid-line
+        self._who_rects: list = []  # [(QRect, line_start, line_end)] lines without one
+        self._hover: Optional[QRect] = None
+        self._caret_block = -1
         self.setMouseTracking(True)
+        editor.cursorPositionChanged.connect(self._on_caret_moved)
         editor.verticalScrollBar().valueChanged.connect(lambda _value: self.update())
         editor.textChanged.connect(self.update)
 
@@ -525,12 +582,74 @@ class TranscriptGutter(QWidget):
             return ("nested", clip.id)
         if clip.is_bed:
             return ("bed", clip.id)
-        return (clip.character_id, clip_fx_name(daw_doc, clip))
+        return (clip.character_id, clip_fx_name(daw_doc, clip), own_settings_text(clip))
+
+    def _on_caret_moved(self) -> None:
+        number = self.editor.textCursor().blockNumber()
+        if number != self._caret_block:
+            self._caret_block = number
+            self.update()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        pos = event.position().toPoint()
+        label = next((r for rects in (self._inline_rects, self._label_rects, self._who_rects) for r, *_ in rects
+                      if r.contains(pos)), None)
+        button = any(r.contains(pos) for rects in (self._button_rects, self._play_rects) for r, _ in rects)
+        if label is not None or button:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.unsetCursor()
+        if button:
+            label = None
+        if label != self._hover:
+            self._hover = label
+            self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().leaveEvent(event)
+        if self._hover is not None:
+            self._hover = None
+            self.update()
+
+    def _draw_name(self, painter: QPainter, pal, rect: QRect, text: str, color: Optional[str], muted: bool = False,
+                   hover: Optional[QRect] = None) -> None:
+        """A color dot (a ring without a color) and a name in `rect`, on the
+        hover color when the mouse is on `hover`."""
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if hover is not None and hover == self._hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(pal.hover))
+            painter.drawRoundedRect(rect.adjusted(-3, -1, 0, 1), 4, 4)
+        dot = QRect(rect.left() + 1, rect.center().y() - NAME_DOT_PX // 2, NAME_DOT_PX, NAME_DOT_PX)
+        painter.setPen(QPen(QColor(pal.text_muted), 1) if color is None else Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color) if color is not None else Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(dot)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        room = rect.adjusted(NAME_DOT_INDENT_PX, 0, -2, 0)
+        painter.setPen(QColor(pal.text_muted if muted else pal.text))
+        painter.drawText(room, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                         painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, max(1, room.width())))
+
+    @staticmethod
+    def _text_top(block, rect, metrics) -> int:
+        """The y at which a name drawn with `metrics` sits on the baseline of
+        the block's first line."""
+        line = block.layout().lineAt(0) if block.layout().lineCount() else None
+        if line is None or not line.isValid():
+            return int(rect.top())
+        inset = block.blockFormat().topMargin()
+        return int(rect.top() + inset + line.y() + line.ascent() - metrics.ascent())
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
         pal = theme.current()
         painter = QPainter(self)
-        painter.fillRect(event.rect(), QColor(pal.gutter_bg))
+        painter.fillRect(event.rect(), QColor(pal.panel))
+        if self.x() > 1:
+            # The page's left edge; the editor draws the right one.
+            painter.setPen(QColor(pal.border))
+            painter.drawLine(0, 0, 0, self.height())
+        self._inline_rects = []
+        self._who_rects = []
         self._label_rects = []
         self._button_rects = []
         self._play_rects = []
@@ -541,7 +660,8 @@ class TranscriptGutter(QWidget):
         daw_doc = self.editor.app.document
         qt_doc = self.editor.document()
         layout = qt_doc.documentLayout()
-        scroll = self.editor.verticalScrollBar().value()
+        # The viewport's own top edge is the frame's width below the gutter's.
+        scroll = self.editor.verticalScrollBar().value() - self.editor.viewport().y()
         dirty_ids = daw_doc.dirty_ids()
         queued_fn = getattr(self.editor.app, "queued_clip_ids", None)
         queue_states = queued_fn() if callable(queued_fn) else {}
@@ -564,7 +684,10 @@ class TranscriptGutter(QWidget):
         base_font = QFont(self.font())
         small_font = QFont(base_font)
         small_font.setPointSizeF(max(6.0, base_font.pointSizeF() - 1.5))
-        metrics_h = painter.fontMetrics().height()
+        base_metrics = QFontMetrics(base_font)
+        metrics_h = base_metrics.height()
+        caret_block = self.editor.textCursor().blockNumber()
+        pending_block, pending_character = self.editor.pending_speaker()
 
         # Start at the first visible line rather than the top of the
         # document: a clip that already had its label, button or info on
@@ -573,6 +696,7 @@ class TranscriptGutter(QWidget):
         first_position = block.position() if block.isValid() else 0
         above = block.previous()
         previous_key = self._label_key(daw_doc, daw_doc.clip_covering(above.position())) if above.isValid() else None
+        unspoken = above.isValid() and bool(above.text().strip()) and daw_doc.clip_covering(above.position()) is None
         seen: set = set()
         while block.isValid():
             rect = layout.blockBoundingRect(block).translated(0, -scroll)
@@ -602,8 +726,13 @@ class TranscriptGutter(QWidget):
             character = daw_doc.get_character(clip.character_id) if clip is not None else None
             key = self._label_key(daw_doc, clip)
 
-            top = int(rect.top())
-            line_h = max(int(rect.height()), 1)
+            top = self._text_top(block, rect, base_metrics)
+            # Down to the next line: the block's own rect leaves out the
+            # space under it, which a second row under a name can use.
+            after = block.next()
+            bottom = int(layout.blockBoundingRect(after).top() - scroll if after.isValid()
+                         else rect.bottom() + PARAGRAPH_GAP_PX)
+            line_h = max(bottom - top, 1)
             text_right = self.width() - GUTTER_BUTTON_PX - 10
             has_gap = any(g_start < line_end and g_end > line_start for g_start, g_end in gaps)
 
@@ -625,28 +754,52 @@ class TranscriptGutter(QWidget):
                                  placeholder_label(clip))
             elif key != previous_key and character is not None:
                 name_rect = QRect(4 + indent, top, max(1, name_right - 4 - indent), metrics_h)
+                fx_name, own_text = key[1], key[2]
+                inline = self._inline_speakers(daw_doc, line_start, line_end)
+                # The next line's name starts a little below its top edge.
+                two_rows = line_h >= metrics_h + QFontMetrics(small_font).height() - ROW_SLACK_PX
+                has_row = bool(fx_name or own_text) and two_rows and not inline
+                label_height = 2 * metrics_h if has_row else metrics_h
+                label_rect = QRect(4, top, text_right - 4, label_height if inline else max(label_height, line_h))
                 painter.setFont(base_font)
-                painter.setPen(QColor(character.highlight_color))
-                painter.drawText(name_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-                                 painter.fontMetrics().elidedText(character.name, Qt.TextElideMode.ElideRight,
-                                                                  name_rect.width()))
-                fx_name = key[1]
-                label_height = metrics_h
-                if fx_name:
-                    fx_text = f"FX: {fx_name}"
-                    if line_h >= 2 * metrics_h - 2:
-                        fx_rect = QRect(4 + indent, top + metrics_h, text_right - 4 - indent, metrics_h)
+                self._draw_name(painter, pal, name_rect, character.name, character.highlight_color, hover=label_rect)
+                if fx_name or own_text:
+                    fx_text = ", ".join(t for t in (own_text, f"FX: {fx_name}" if fx_name else "") if t)
+                    if has_row:
+                        fx_rect = QRect(4 + indent + NAME_DOT_INDENT_PX, top + metrics_h,
+                                        text_right - 4 - indent - NAME_DOT_INDENT_PX, metrics_h)
                         painter.setFont(small_font)
                         painter.setPen(QColor(pal.gutter_text))
                         painter.drawText(fx_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
                                          painter.fontMetrics().elidedText(fx_text, Qt.TextElideMode.ElideRight,
                                                                           fx_rect.width()))
-                        label_height = 2 * metrics_h
                     else:
-                        # One-line run: the FX line goes to the tooltip.
+                        # No room under the name: the row goes to the tooltip.
                         self.setToolTip(fx_text)
-                label_rect = QRect(4, top, text_right - 4, max(label_height, line_h))
                 self._label_rects.append((label_rect, line_start, line_end))
+                self._draw_inline_speakers(painter, pal, inline, top + label_height, bottom, text_right,
+                                           small_font)
+            elif clip is not None and not clip.has_placeholder:
+                self._draw_inline_speakers(painter, pal, self._inline_speakers(daw_doc, line_start, line_end), top,
+                                           bottom, text_right, small_font)
+
+            if block.blockNumber() == pending_block and pending_character is not None:
+                painter.setFont(base_font)
+                self._draw_name(painter, pal, QRect(4 + indent, top, text_right - 4 - indent, metrics_h),
+                                pending_character.name, pending_character.highlight_color, muted=True)
+            elif clip is None and block.text().strip():
+                here = block.blockNumber() == caret_block
+                if daw_doc.characters and not has_gap and (here or not unspoken):
+                    who = QRect(4 + indent, top, NAME_DOT_INDENT_PX + base_metrics.horizontalAdvance(tr("Who?")) + 8,
+                                metrics_h)
+                    painter.setFont(base_font)
+                    self._draw_name(painter, pal, who, tr("Who?"), None, muted=True, hover=who)
+                    self._who_rects.append((who, line_start, line_end))
+                    self._draw_inline_speakers(painter, pal, self._inline_speakers(daw_doc, line_start, line_end),
+                                               top + metrics_h, bottom, text_right, small_font)
+                unspoken = True
+            if clip is not None:
+                unspoken = False
 
             if clip is not None and clip.id in dirty_ids and clip.id not in labelled_dirty:
                 labelled_dirty.add(clip.id)
@@ -681,6 +834,33 @@ class TranscriptGutter(QWidget):
 
             previous_key = key
             block = block.next()
+
+    @staticmethod
+    def _inline_speakers(daw_doc, line_start: int, line_end: int) -> list:
+        """`(start, end, character)` of each run after the line's first one
+        that has another speaker than the run before it."""
+        out, previous = [], None
+        for i, (run, start, end) in enumerate(daw_doc.index().runs_in(line_start, line_end)):
+            clip = daw_doc.get_clip(run.clip_id) if run.clip_id is not None else None
+            character = daw_doc.get_character(clip.character_id) if clip is not None else None
+            if i and character is not None and character is not previous:
+                out.append((max(start, line_start), min(end, line_end), character))
+            previous = character
+        return out
+
+    def _draw_inline_speakers(self, painter: QPainter, pal, speakers: list, y: int, bottom: int, right: int,
+                              font: QFont) -> None:
+        """The speakers that start mid-line, smaller, from `y` down as far as
+        the line has room."""
+        height = QFontMetrics(font).height()
+        for start, end, character in speakers:
+            if y + height > bottom + ROW_SLACK_PX:
+                break
+            rect = QRect(12, y, right - 12, height)
+            painter.setFont(font)
+            self._draw_name(painter, pal, rect, character.name, character.highlight_color, hover=rect)
+            self._inline_rects.append((rect, start, end))
+            y += height
 
     @staticmethod
     def _first_visible_block(qt_doc, layout, scroll: int):
@@ -772,15 +952,21 @@ class TranscriptGutter(QWidget):
 
     @staticmethod
     def _draw_play_button(painter: QPainter, rect: QRect, pal, outline: bool = False) -> None:
-        """Generate's filled triangle, or with `outline` a recording's
-        play-only one in the gutter's text color."""
+        """Generate's round arrow (new audio is needed), or with `outline` a
+        recording's play-only triangle in the gutter's text color."""
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         color = QColor(pal.gutter_text if outline else pal.dirty_underline)
-        painter.setPen(QPen(color, 1))
-        if outline:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-        else:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if not outline:
+            painter.setPen(QPen(color, 1.6))
+            painter.drawArc(rect.adjusted(3, 3, -3, -3), 30 * 16, 290 * 16)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(color)
+            tip = QPoint(rect.right() - 2, rect.top() + 7)
+            painter.drawPolygon(QPolygon([tip, tip + QPoint(0, -6), tip + QPoint(-6, 0)]))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            return
+        painter.setPen(QPen(color, 1))
         tri = QPolygon([
             QPoint(rect.left() + 4, rect.top() + 3),
             QPoint(rect.right() - 3, rect.center().y()),
@@ -814,6 +1000,15 @@ class TranscriptGutter(QWidget):
         """`(QRect, line_start, line_end)` of each "no character" mark."""
         return list(self._mark_rects)
 
+    def who_rects(self) -> list:
+        """`(QRect, line_start, line_end)` of each "Who?"."""
+        return list(self._who_rects)
+
+    def inline_rects(self) -> list:
+        """`(QRect, start, end)` of each speaker label for a run that starts
+        partway through a line."""
+        return list(self._inline_rects)
+
     def info_rects(self) -> list:
         """`(QRect, clip_id)` of each status dot and length label
         (transcript details)."""
@@ -836,7 +1031,13 @@ class TranscriptGutter(QWidget):
         for rect, reason in self._blocked_rects:
             if rect.contains(pos):
                 return tr("{reason}: this clip can't be generated here.", reason=reason)
-        for rect, line_start, _line_end in self._label_rects:
+        for rect, clip_id in self._button_rects:
+            if rect.contains(pos):
+                return tr("This clip needs new audio. Click to generate it.")
+        for rect, _line_start, _line_end in self._who_rects:
+            if rect.contains(pos):
+                return tr("Nobody speaks this yet. Click to pick a character.")
+        for rect, line_start, _line_end in self._inline_rects + self._label_rects:
             if rect.contains(pos):
                 clip = self.editor.app.document.clip_covering(line_start)
                 if clip is not None and clip.source_text:
@@ -861,7 +1062,7 @@ class TranscriptGutter(QWidget):
             if rect.contains(pos):
                 self.editor.app.play_clip(clip_id)
                 return
-        for rect, line_start, line_end in self._label_rects:
+        for rect, line_start, line_end in self._inline_rects + self._label_rects + self._who_rects:
             if rect.contains(pos):
                 menu = self._build_picker_menu(line_start, line_end)
                 if menu is not None:
@@ -885,12 +1086,14 @@ class TranscriptGutter(QWidget):
 
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
-        for character in daw_doc.characters:
-            action = menu.addAction(character.name)
-            action.setToolTip(tr("Give this line to {name}.", name=character.name))
-            action.triggered.connect(
-                lambda checked=False, cid=character.id: self.editor._push_assign_character(line_start, line_end, cid)
-            )
+        current = clip.character_id if clip is not None else None
+
+        def _pick(character_id):
+            self.editor.set_speaker(character_id, (line_start, line_end))
+
+        add_character_actions(menu, daw_doc.characters, current, _pick)
+        menu.addSeparator()
+        self.editor.add_character_entries(menu, daw_doc.get_character(current), (line_start, line_end))
         return menu
 
 
@@ -927,17 +1130,51 @@ class TranscriptEditor(QTextEdit):
         # Guards against _on_selection_model_changed's own setTextCursor()
         # call bouncing straight back into _on_cursor_position_changed.
         self._updating_from_model = False
+        # The other way round: True while the caret or a drag here sets the
+        # app's selection, so `_on_selection_model_changed` doesn't answer
+        # its own editor by widening the highlight to the whole clip.
+        self._pushing_selection = False
+        # Where the left button went down, None between clicks. A release
+        # that selected nothing is a click (`_click_seek`).
+        self._press_pos: Optional[QPoint] = None
 
         self._highlighter = ClipHighlighter(self.document(), lambda: self.app.document, self._details_flags,
-                                            self._spell_dictionary)
+                                            self._spell_dictionary,
+                                            lambda: bool(self.app.settings.get("transcript_colors", True)))
+        # Pasted text comes in plain: the page has one look.
+        self.setAcceptRichText(False)
         self.undo_coordinator = UndoCoordinator(
             self.document(), self.app.document.undo_stack, self._on_custom_stack_changed, self._run_joined
         )
 
+        # Before the first edit: the margin is part of the document's root
+        # frame, so setting it later would land in the undo history.
+        self.document().setDocumentMargin(PAGE_MARGIN_PX)
+        # The `@` a speaker is being typed after (a cursor, so it moves with
+        # the text), None while none is. The speaker picked for a line that
+        # has no text yet: `(cursor on the line, character_id)`.
+        self._mention: Optional[QTextCursor] = None
+        self._pending: Optional[tuple] = None
+
         # Left gutter - reserves its own width via setViewportMargins so it
-        # scrolls/resizes in lockstep with the text (see resizeEvent).
+        # scrolls/resizes in lockstep with the text (see _layout_page).
         self._gutter = TranscriptGutter(self)
-        self.setViewportMargins(GUTTER_WIDTH_PX, 0, 0, 0)
+        # The dock on either side of the page.
+        self._desk = [QWidget(self), QWidget(self)]
+        for side in self._desk:
+            side.setObjectName("transcript_desk")
+            side.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._page_margins: Optional[tuple] = None
+        self._layout_page()
+
+        self.highlight_bar = HighlightBar(self)
+        self.highlight_bar.picked.connect(self.set_speaker)
+        self.highlight_bar.newRequested.connect(self.new_speaker)
+        self.speaker_picker = SpeakerPicker(self)
+        self.speaker_picker.picked.connect(self._choose_mention)
+        self.selectionChanged.connect(self._sync_bar)
+        self.verticalScrollBar().valueChanged.connect(self._place_tools)
+        self.textChanged.connect(self._apply_pending_speaker)
 
         # Split rules (UI2): boundaries as document offsets, recomputed on a
         # debounce after edits.
@@ -967,6 +1204,7 @@ class TranscriptEditor(QTextEdit):
 
         self.document().contentsChange.connect(self._on_contents_change)
         self.cursorPositionChanged.connect(self._on_cursor_position_changed)
+        self.cursorPositionChanged.connect(self._sync_mention)
         self.app.selection.changed.connect(self._on_selection_model_changed)
         if hasattr(self.app.selection, "playingChanged"):
             self.app.selection.playingChanged.connect(self._on_playing_changed)
@@ -978,13 +1216,45 @@ class TranscriptEditor(QTextEdit):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().resizeEvent(event)
-        self._gutter.setGeometry(0, 0, GUTTER_WIDTH_PX, self.height())
+        self._layout_page()
+        self._place_tools()
+
+    # -- the page (PG37) -------------------------------------------------------
+
+    def _layout_page(self) -> None:
+        """Centers the page in a dock wider than it; a narrower dock is all
+        page."""
+        width = self.width()
+        page = min(width, PAGE_MAX_PX)
+        left = (width - page) // 2
+        margins = (left + GUTTER_WIDTH_PX, 0, width - page - left, 0)
+        self._gutter.setGeometry(left, 0, GUTTER_WIDTH_PX, self.height())
+        if margins != self._page_margins:
+            self._page_margins = margins
+            self.setViewportMargins(*margins)
+        self._desk[0].setGeometry(0, 0, left, self.height())
+        self._desk[1].setGeometry(self.viewport().geometry().right() + 1, 0, margins[2], self.height())
+
+    def _format_page(self) -> None:
+        """The line spacing, on every paragraph of a text just loaded. New
+        paragraphs take it from the one they are typed in. The undo history
+        is empty at this point; turning it off keeps this out of it."""
+        document = self.document()
+        document.setUndoRedoEnabled(False)
+        spacing = QTextBlockFormat()
+        spacing.setLineHeight(LINE_HEIGHT_PERCENT, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        spacing.setBottomMargin(PARAGRAPH_GAP_PX)
+        cursor = QTextCursor(document)
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.mergeBlockFormat(spacing)
+        document.setUndoRedoEnabled(True)
 
     # -- theme ---------------------------------------------------------------
 
     def _apply_theme_colors(self) -> None:
         pal = theme.current()
-        self.setStyleSheet(f"QTextEdit {{ background: {pal.panel}; color: {pal.text}; }}")
+        self.setStyleSheet(f"QTextEdit, QTextEdit:focus {{ background: {pal.panel}; color: {pal.text}; border: none; }}"
+                           f"QWidget#transcript_desk {{ background: {pal.window}; }}")
         font = QFont(self.font())
         font.setPointSize(theme.EDITOR_FONT_POINT_SIZE)
         self.setFont(font)
@@ -1046,10 +1316,12 @@ class TranscriptEditor(QTextEdit):
         # move the docks into it).
         # Attribution marks are offsets into the old text.
         self._attribution_marks, self._attribution_starts = [], []
+        self._mention = self._pending = None
         self._suppress_contents_change = True
         was_updating, self._updating_from_model = self._updating_from_model, True
         try:
             self.setPlainText(text)
+            self._format_page()
         finally:
             self._suppress_contents_change = False
             self._updating_from_model = was_updating
@@ -1110,6 +1382,7 @@ class TranscriptEditor(QTextEdit):
         a custom-stack action changed `app.document.runs`/`clips` directly,
         with no signal Qt can observe on its own. A command that changed the
         text (a sub-range replace, a reorder, New Subproject) reloads it."""
+        self.app.after_undo_or_redo(self.app.document.undo_stack.take_moved())
         if self.toPlainText() != self.app.document.text:
             self.load_text(self.app.document.text)
         self.rehighlight()
@@ -1120,6 +1393,7 @@ class TranscriptEditor(QTextEdit):
             dock.refresh_character_choices()
         self.app.schedule_save()
         self.app.refresh_timeline()
+        self.app.reload_selection_docks()
 
     def _run_joined(self, step) -> None:
         """Undo or redo of a joined step (`UndoCoordinator.push_joined`):
@@ -1151,17 +1425,22 @@ class TranscriptEditor(QTextEdit):
             suffix += 1
         self.app.document.replace_text(prefix, len(old) - prefix - suffix, len(new) - prefix - suffix, new)
 
-    def _push_assign_character(self, start: int, end: int, character_id, clip_overrides=None) -> None:
+    def _push_assign_character(self, start: int, end: int, character_id, clip_overrides=None,
+                               joined: bool = False) -> None:
         """Shared tail end of every character-assignment authoring path
         (Characters menu, gutter picker, header combo, paste-splitting, the
-        `[Speaker:FX]:` shorthand). A range over a placeholder line (a
-        subproject's or a music bed's) is refused."""
+        `[Speaker:FX]:` shorthand, the `@` picker). A range over a
+        placeholder line (a subproject's or a music bed's) is refused.
+        `joined` makes it one undo step with the text edit just made."""
         if self.app.document.overlaps_nested(start, end):
             self.app.set_status(tr("A subproject's or an audio file's line can't be assigned a character."),
                                 "warning")
             return
-        self.app.document.undo_stack.push(AssignCharacterCommand(start, end, character_id,
-                                                                 clip_overrides=clip_overrides))
+        command = AssignCharacterCommand(start, end, character_id, clip_overrides=clip_overrides)
+        if joined:
+            self.undo_coordinator.push_joined(command)
+        else:
+            self.app.document.undo_stack.push(command)
         self.rehighlight()
         self.app.schedule_save()
         self.app.refresh_timeline()
@@ -1249,11 +1528,14 @@ class TranscriptEditor(QTextEdit):
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().paintEvent(event)
+        self._paint_page()
         if not (self._split_boundaries or self._segment_marks or self._gap_labels or self._rewrite_spans):
             return
         pal = theme.current()
         painter = QPainter(self.viewport())
-        pen = QPen(QColor(pal.split_rule), 1, Qt.PenStyle.DashLine)
+        rule = QColor(pal.split_rule)
+        rule.setAlpha(SPLIT_RULE_ALPHA)
+        pen = QPen(rule, 1, Qt.PenStyle.DashLine)
         painter.setPen(pen)
         width = self.viewport().width()
         # Only the marks whose offsets fall on screen: each list is sorted,
@@ -1273,6 +1555,25 @@ class TranscriptEditor(QTextEdit):
         self._paint_segment_marks(painter, pal, lo, hi)
         self._paint_rewrites(painter, pal, lo, hi)
         self._paint_gap_labels(painter, pal, width, lo, hi)
+
+    def _paint_page(self) -> None:
+        """The page's right edge, and a hint on the caret's empty line."""
+        pal = theme.current()
+        painter = QPainter(self.viewport())
+        width, height = self.viewport().width(), self.viewport().height()
+        if self._gutter.x() > 1:
+            painter.setPen(QColor(pal.border))
+            painter.drawLine(width - 1, 0, width - 1, height)
+        cursor = self.textCursor()
+        if (self.hasFocus() and not cursor.block().text() and self.app.document.characters
+                and self.pending_speaker()[1] is None and not self.isReadOnly()):
+            rect = self.cursorRect(cursor)
+            painter.setFont(self.font())
+            painter.setPen(QColor(pal.text_muted))
+            painter.drawText(QRect(rect.left() + 6, rect.top(), max(0, width - rect.left() - 12), rect.height()),
+                             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                             tr("Type, or @ to pick who speaks"))
+        painter.end()
 
     def _visible_range(self) -> tuple:
         """Document offsets of the viewport's top-left and bottom-right,
@@ -1570,11 +1871,41 @@ class TranscriptEditor(QTextEdit):
         super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        left = event.button() == Qt.MouseButton.LeftButton
+        self._press_pos = event.position().toPoint() if left else None
         super().mousePressEvent(event)
-        if (event.button() == Qt.MouseButton.LeftButton
-                and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
-            offset = self.cursorForPosition(event.position().toPoint()).position()
-            self.app.seek_to_offset(offset)
+        if left and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self._press_pos = None  # the press seeks; the release must not again
+            self.app.seek_to_offset(self.word_offset_at(event.position().toPoint()))
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().mouseReleaseEvent(event)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        pressed, self._press_pos = self._press_pos, None
+        self._sync_bar()
+        pos = event.position().toPoint()
+        if (pressed is not None and event.modifiers() == Qt.KeyboardModifier.NoModifier
+                and not self.textCursor().hasSelection()
+                and (pos - pressed).manhattanLength() < QApplication.startDragDistance()):
+            self._click_seek(pos)
+
+    def _click_seek(self, pos: QPoint) -> None:
+        """Options > Click moves timeline: a plain click puts the playhead on
+        the word under the pointer, as Ctrl+click does with the option off.
+        A drag, a double click and the keyboard never get here."""
+        if self.app.settings.get("transcript_click_seeks", False):
+            self.app.seek_to_offset(self.word_offset_at(pos))
+
+    def word_offset_at(self, pos: QPoint) -> int:
+        """The offset of the character under viewport `pos`. The caret goes
+        to the nearer side of a character, so a click on the right half of a
+        word's last letter lands past the word; that counts as the word."""
+        cursor = self.cursorForPosition(pos)
+        offset = cursor.position()
+        if offset > cursor.block().position() and pos.x() < self.cursorRect(cursor).left():
+            offset -= 1
+        return offset
 
     def _scroll_offset_into_view(self, offset: int) -> None:
         cursor = QTextCursor(self.document())
@@ -1592,8 +1923,17 @@ class TranscriptEditor(QTextEdit):
     def _on_cursor_position_changed(self) -> None:
         if self._updating_from_model:
             return
+        was, self._pushing_selection = self._pushing_selection, True
+        try:
+            self._push_selection()
+        finally:
+            self._pushing_selection = was
+
+    def _push_selection(self) -> None:
+        """Points the app's selection at what the caret or the highlight is
+        in. The text cursor stays as the user put it."""
         cursor = self.textCursor()
-        clip = self.app.document.clip_covering(cursor.selectionStart())
+        clip = self.current_clip()
         if clip is not None and cursor.hasSelection():
             # A text range selects every clip it spans (plan 35), the first
             # one primary, as a click there would make it.
@@ -1614,6 +1954,8 @@ class TranscriptEditor(QTextEdit):
         self._on_cursor_position_changed()
 
     def _on_selection_model_changed(self) -> None:
+        if self._pushing_selection:
+            return
         clip_id = self.app.selection.selected_clip_id
         if clip_id is None:
             return
@@ -1655,7 +1997,7 @@ class TranscriptEditor(QTextEdit):
         cursor = self.textCursor()
         if cursor.hasSelection():
             return (cursor.selectionStart(), cursor.selectionEnd())
-        clip = self.app.document.clip_covering(cursor.position())
+        clip = self.current_clip()
         if clip is not None:
             return self.app.document.clip_extent(clip.id)
         block = cursor.block()
@@ -1663,9 +2005,247 @@ class TranscriptEditor(QTextEdit):
         end = start + len(block.text())
         return (start, end) if end > start else None
 
-    def current_clip(self):
+    # -- who speaks (PG37): the highlight bar, the menus and `@` ---------------
+
+    def selected_words(self, exact: Optional[bool] = None) -> Optional[tuple]:
+        """The highlighted range widened to whole words (`daw/wordspan.py`),
+        or as highlighted with `exact` (by default, while Alt is held). None
+        without a highlight."""
         cursor = self.textCursor()
-        return self.app.document.clip_covering(cursor.selectionStart())
+        if not cursor.hasSelection():
+            return None
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        if exact_letters() if exact is None else exact:
+            return start, end
+        return whole_words(self.app.document.text, start, end)
+
+    def set_speaker(self, character_id: str, span: Optional[tuple] = None) -> None:
+        """Gives `span` to the character: by default the highlighted words,
+        else the caret's clip, else its line. On an empty line the character
+        waits for the first text typed there. A highlight closes afterwards,
+        so the page shows the result."""
+        highlighted = self.textCursor().hasSelection()
+        if span is None:
+            span = self.selected_words() or self.current_target_range()
+        if span is None or span[1] <= span[0]:
+            if not self.textCursor().block().text():
+                self._wait_for_text(character_id)
+            return
+        self._push_assign_character(span[0], span[1], character_id)
+        if highlighted:
+            clip = self.app.document.clip_covering(span[0])
+            cursor = self.textCursor()
+            cursor.setPosition(span[1])
+            self.setTextCursor(cursor)
+            if clip is not None:
+                was, self._pushing_selection = self._pushing_selection, True
+                try:
+                    self.app.selection.select_clip(clip.id)
+                finally:
+                    self._pushing_selection = was
+        dock = getattr(self.app, "transcript_dock", None)
+        if dock is not None:
+            dock.sync_header()
+
+    def new_speaker(self, span: Optional[tuple] = None) -> None:
+        """Asks for a name and gives the text to the new character."""
+        character = self.app.ask_new_character()
+        if character is not None:
+            self.set_speaker(character.id, span if isinstance(span, tuple) else None)
+
+    def add_character_entries(self, menu: QMenu, character, span: Optional[tuple] = None) -> None:
+        """"New character..." and "Edit <name>..." at the end of a picker."""
+        new = menu.addAction(tr("New character..."))
+        new.setToolTip(tr("Make a character and give it this text."))
+        new.triggered.connect(lambda _checked=False: self.new_speaker(span))
+        if character is not None:
+            edit = menu.addAction(tr("Edit {name}...", name=short_name(character.name).replace("&", "&&")))
+            edit.setToolTip(tr("Open this character in the Characters window."))
+            edit.triggered.connect(lambda _checked=False: self.app.open_characters_dialog(character.id))
+
+    def _wait_for_text(self, character_id: str) -> None:
+        cursor = self.textCursor()
+        cursor.clearSelection()
+        self._pending = (cursor, character_id)
+        self._gutter.update()
+        self.viewport().update()
+
+    def pending_speaker(self) -> tuple:
+        """`(block number, character)` of a speaker picked for a line with no
+        text yet, else `(-1, None)`. Moving to another line drops it."""
+        if self._pending is None:
+            return -1, None
+        cursor, character_id = self._pending
+        character = self.app.document.get_character(character_id)
+        if character is None or cursor.blockNumber() != self.textCursor().blockNumber():
+            self._pending = None
+            return -1, None
+        return cursor.blockNumber(), character
+
+    def _apply_pending_speaker(self) -> None:
+        """The first text on a line whose speaker was picked beforehand."""
+        if self._pending is None or self._suppress_contents_change or self.undo_coordinator.replaying:
+            return
+        number, character = self.pending_speaker()
+        if character is None:
+            return
+        block = self._pending[0].block()
+        if not block.text().strip():
+            return
+        self._pending = None
+        self._push_assign_character(block.position(), block.position() + len(block.text()), character.id)
+
+    # The bar over a highlight.
+
+    def _sync_bar(self) -> None:
+        """Shows the bar for a finished highlight made here: not during a
+        drag, not over a subproject's or a music bed's line, and not for a
+        clip picked on the timeline (the editor has no focus then)."""
+        cursor = self.textCursor()
+        document = self.app.document
+        show = (cursor.hasSelection() and self._press_pos is None and self.hasFocus() and not self.isReadOnly()
+                and self._mention is None and bool(cursor.selectedText().strip())
+                and not document.overlaps_nested(cursor.selectionStart(), cursor.selectionEnd()))
+        if not show:
+            self.highlight_bar.hide()
+            return
+        clip = document.clip_covering(cursor.selectionStart())
+        self.highlight_bar.show_characters(document.characters, clip.character_id if clip is not None else None)
+        self.highlight_bar.show()
+        self.highlight_bar.raise_()
+        self._place_tools()
+
+    def _place_tools(self, _value: int = 0) -> None:
+        """Keeps the bar over the highlight's first line (under its last one
+        where there's no room above) and the picker under its `@`."""
+        view = self.viewport().geometry()
+        if self.highlight_bar.isVisibleTo(self):
+            bar = self.highlight_bar
+            cursor = self.textCursor()
+            first, last = QTextCursor(self.document()), QTextCursor(self.document())
+            first.setPosition(cursor.selectionStart())
+            last.setPosition(cursor.selectionEnd())
+            top, bottom = self.cursorRect(first), self.cursorRect(last)
+            y = view.top() + top.top() - bar.height() - 4
+            if y < view.top():
+                y = view.top() + bottom.bottom() + 6
+            y = max(view.top() + 2, min(y, view.bottom() - bar.height() - 2))
+            x = view.left() + top.left()
+            bar.move(max(2, min(x, self.width() - bar.width() - 16)), y)
+        if self._mention is not None and self.speaker_picker.isVisibleTo(self):
+            picker, rect = self.speaker_picker, self.cursorRect(self._mention)
+            y = view.top() + rect.bottom() + 4
+            if y + picker.height() > view.bottom():
+                y = view.top() + rect.top() - picker.height() - 4
+            picker.move(max(2, min(view.left() + rect.left(), self.width() - picker.width() - 16)), y)
+
+    # `@` and a name.
+
+    def _mention_query(self) -> Optional[str]:
+        """What was typed after the `@`, None when it isn't a name any more:
+        the caret left it, or the text reads as a sentence."""
+        if self._mention is None:
+            return None
+        at, cursor = self._mention.position(), self.textCursor()
+        block = cursor.block()
+        inside = cursor.position() - block.position()
+        first = at - block.position()
+        text = block.text()
+        if cursor.hasSelection() or not 0 <= first < inside or text[first:first + 1] != "@":
+            return None
+        query = text[first + 1:inside]
+        if len(query) > MENTION_MAX_CHARS or query[:1].isspace() or "  " in query or any(c in ",;:!?" for c in query):
+            return None
+        return query
+
+    def _start_mention(self) -> None:
+        """An `@` was typed: at the start of a word it asks who speaks. Not
+        in a recording's text, whose words keep their own timing."""
+        cursor = self.textCursor()
+        at = cursor.position() - 1
+        block = cursor.block()
+        before = block.text()[:max(0, at - block.position())]
+        if at < block.position() or (before and not before[-1].isspace()):
+            return
+        document = self.app.document
+        if document.overlaps_nested(at, at + 1) or document.edit_touches_imported(at, 1):
+            return
+        self._mention = QTextCursor(self.document())
+        self._mention.setPosition(at)
+        self._mention.setKeepPositionOnInsert(True)
+        self._sync_mention()
+
+    def _sync_mention(self) -> None:
+        if self._mention is None:
+            return
+        query = self._mention_query()
+        if query is None or not self.speaker_picker.show_matches(self.app.document.characters, query):
+            self._end_mention()
+            return
+        self.highlight_bar.hide()
+        self.speaker_picker.show()
+        self.speaker_picker.raise_()
+        self._place_tools()
+
+    def _end_mention(self) -> None:
+        self._mention = None
+        self.speaker_picker.hide()
+
+    def _choose_mention(self, choice) -> None:
+        """Takes the `@` and the name out of the text and gives the line to
+        the character, as one undo step."""
+        if self._mention is None or choice is None or self._mention_query() is None:
+            self._end_mention()
+            return
+        start, end = self._mention.position(), self.textCursor().position()
+        self._end_mention()
+        kind, value = choice
+        character_id = value if kind == "character" else self.app.add_character(value).id
+        was, self._joined_edit = self._joined_edit, True
+        edit = QTextCursor(self.document())
+        edit.beginEditBlock()
+        try:
+            edit.setPosition(start)
+            edit.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            edit.removeSelectedText()
+        finally:
+            edit.endEditBlock()
+            self._joined_edit = was
+        block = self.document().findBlock(start)
+        line = (block.position(), block.position() + len(block.text()))
+        if block.text().strip():
+            self._push_assign_character(*line, character_id, joined=True)
+        else:
+            self._wait_for_text(character_id)
+        dock = getattr(self.app, "transcript_dock", None)
+        if dock is not None:
+            dock.sync_header()
+
+    def _mention_key(self, event) -> bool:
+        """The picker's keys while it's open."""
+        if self._mention is None:
+            return False
+        key = event.key()
+        if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+            self.speaker_picker.step(1 if key == Qt.Key.Key_Down else -1)
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab):
+            self._choose_mention(self.speaker_picker.choice())
+        elif key == Qt.Key.Key_Escape:
+            self._end_mention()
+        else:
+            return False
+        event.accept()
+        return True
+
+    def current_clip(self):
+        """The clip the highlight starts in, else the caret's. A caret at
+        the end of a line is still in its last clip: what is typed there
+        joins it."""
+        cursor = self.textCursor()
+        clip = self.app.document.clip_covering(cursor.selectionStart())
+        if clip is None and not cursor.hasSelection() and cursor.positionInBlock() > 0:
+            clip = self.app.document.clip_covering(cursor.position() - 1)
+        return clip
 
     # -- Undo/redo coordination + [Speaker:FX]: shorthand recognition -------
 
@@ -1715,12 +2295,18 @@ class TranscriptEditor(QTextEdit):
         return None
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if self._mention_key(event):
+            return
+        if event.key() == Qt.Key.Key_Escape and self.highlight_bar.isVisibleTo(self):
+            self.highlight_bar.hide()
+            event.accept()
+            return
         if event.matches(QKeySequence.StandardKey.Undo):
-            self.undo_coordinator.undo()
+            self.app.undo()
             event.accept()
             return
         if event.matches(QKeySequence.StandardKey.Redo):
-            self.undo_coordinator.redo()
+            self.app.redo()
             event.accept()
             return
         edit_range = self._key_edit_range(event)
@@ -1752,6 +2338,8 @@ class TranscriptEditor(QTextEdit):
 
         if pending_line is not None:
             self._try_recognize_shorthand_line(*pending_line)
+        if event.text() == "@":
+            self._start_mention()
 
     def delete_ranges(self, ranges) -> int:
         """Deletes every `(start, end)` of `ranges` as one edit and returns
@@ -1890,10 +2478,19 @@ class TranscriptEditor(QTextEdit):
 
     def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().focusOutEvent(event)
+        if event.reason() != Qt.FocusReason.PopupFocusReason:
+            self.highlight_bar.hide()
+            self._end_mention()
         cursor = self.textCursor()
         if not cursor.hasSelection():
             block = cursor.block()
             self._try_recognize_shorthand_line(block.position(), block.text())
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().focusInEvent(event)
+        if event.reason() in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.OtherFocusReason,
+                              Qt.FocusReason.ActiveWindowFocusReason):
+            self._sync_bar()
 
     def _try_recognize_shorthand_line(self, line_start: int, line_text: str) -> None:
         match = _SHORTHAND_LINE_PATTERN.match(line_text)
@@ -1927,43 +2524,157 @@ class TranscriptEditor(QTextEdit):
     # -- Characters menu -----------------------------------------------------
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        menu = self._build_context_menu()
+        offset = None
+        if event.reason() == QContextMenuEvent.Reason.Mouse:
+            # The menu is about what was clicked: inside the highlight that
+            # is the highlight, anywhere else the caret goes there first.
+            offset = self.word_offset_at(event.pos())
+            cursor = self.textCursor()
+            if not (cursor.hasSelection() and cursor.selectionStart() <= offset < cursor.selectionEnd()):
+                self.setTextCursor(self.cursorForPosition(event.pos()))
+        self.highlight_bar.hide()
+        self._end_mention()
+        menu = self._build_context_menu(offset)
         menu.exec(event.globalPos())
+        if menu.settings_panel is not None:
+            menu.settings_panel.commit()
+        menu.deleteLater()
+        self._sync_bar()
 
-    def _build_context_menu(self) -> QMenu:
-        """Split out from `contextMenuEvent` so tests can inspect the menu's
-        contents without ever calling the blocking `.exec()`."""
-        menu = self.createStandardContextMenu()
-        for action in menu.actions():
+    def target_clips(self) -> list:
+        """The clips under the highlight, else the caret's, without the
+        placeholder lines of subprojects and music beds."""
+        document, cursor = self.app.document, self.textCursor()
+        if cursor.hasSelection():
+            ids = dict.fromkeys(run.clip_id for run, _s, _e in document.index().runs_in(
+                cursor.selectionStart(), cursor.selectionEnd()) if run.clip_id is not None)
+            clips = [document.get_clip(clip_id) for clip_id in ids]
+        else:
+            clips = [self.current_clip()]
+        return [clip for clip in clips if clip is not None and not clip.has_placeholder]
+
+    def _speaker_span(self) -> Optional[tuple]:
+        """What the context menu gives to a character: the highlighted words,
+        else the caret's line, as far as it is one clip."""
+        words = self.selected_words()
+        if words is not None:
+            return words
+        block = self.textCursor().block()
+        start, end = block.position(), block.position() + len(block.text())
+        clips = self.target_clips()
+        extent = self.app.document.clip_extent(clips[0].id) if clips else None
+        if extent is not None:
+            start, end = max(start, extent[0]), min(end, extent[1])
+        return start, end
+
+    def _build_context_menu(self, offset: Optional[int] = None) -> QMenu:
+        """Who speaks, the clip's own settings and what to do with it, then
+        Qt's edit entries. Split out from `contextMenuEvent` so tests can
+        inspect it without ever calling the blocking `.exec()`. `offset` is
+        the character right-clicked, the caret's by default."""
+        menu = QMenu(self)
+        menu.settings_panel = None
+        menu.setToolTipsVisible(True)
+        self._add_speaker_entries(menu, offset)
+        # Qt's menu owns the edit entries, so it lives as long as this one.
+        menu.edit_menu = self.createStandardContextMenu()
+        menu.destroyed.connect(menu.edit_menu.deleteLater)
+        self._own_undo_entries(menu.edit_menu)
+        for action in menu.edit_menu.actions():
             if action.objectName() in _EDIT_TIPS:
                 action.setToolTip(tr(_EDIT_TIPS[action.objectName()]))
-        menu.setToolTipsVisible(True)
-        menu.addSeparator()
+            menu.addAction(action)
+        return menu
 
-        characters_menu = menu.addMenu(tr("Characters"))
-        characters_menu.setToolTipsVisible(True)
-        characters = self.app.document.characters
-        characters_menu.setEnabled(self.textCursor().hasSelection() and bool(characters))
-        for character in characters:
-            action = characters_menu.addAction(character.name)
-            action.setToolTip(tr("Give the selected text to {name}.", name=character.name))
-            action.triggered.connect(lambda checked=False, cid=character.id: self._assign_character(cid))
+    def _own_undo_entries(self, menu: QMenu) -> None:
+        """Qt's Undo and Redo know only about typing. These go through
+        `undo_coordinator`, like Ctrl+Z."""
+        coordinator, app = self.undo_coordinator, self.app
+        for action in menu.actions():
+            run, enabled = {"edit-undo": (app.undo, coordinator.can_undo),
+                            "edit-redo": (app.redo, coordinator.can_redo)}.get(action.objectName(), (None, None))
+            if run is None:
+                continue
+            own = QAction(action.icon(), action.text(), menu)
+            own.setObjectName(action.objectName())
+            own.setEnabled(enabled())
+            own.triggered.connect(lambda _checked=False, r=run: r())
+            menu.insertAction(action, own)
+            menu.removeAction(action)
+
+    def _add_speaker_entries(self, menu: QMenu, offset: Optional[int]) -> None:
+        document, cursor = self.app.document, self.textCursor()
+        clips = self.target_clips()
+        characters = document.characters
+        span = self._speaker_span()
+        placeholder = span is not None and document.overlaps_nested(*span)
+        line = cursor.block().text().strip()
+
+        def add_heading(text):
+            entry = QWidgetAction(menu)
+            entry.setDefaultWidget(heading(text))
+            entry.setToolTip(text)
+            entry.setEnabled(False)
+            menu.addAction(entry)
+
+        if not placeholder and (line or cursor.hasSelection()):
+            add_heading(tr("Who says the highlighted text") if cursor.hasSelection() else tr("Who says this line"))
+            current = clips[0].character_id if clips and len({c.character_id for c in clips}) == 1 else None
+            add_character_actions(menu, characters, current, lambda cid: self.set_speaker(cid, span), MENU_CHARACTERS)
+            self.add_character_entries(menu, document.get_character(current), span)
+            menu.addSeparator()
+        if clips:
+            add_heading(tr("Settings for this clip") if len(clips) == 1
+                        else tr("Settings for {count} clips", count=len(clips)))
+            menu.settings_panel = ClipSettingsPanel(self.app.transcript_dock, clips, menu)
+            entry = QWidgetAction(menu)
+            entry.setDefaultWidget(menu.settings_panel)
+            entry.setToolTip(tr("The clip's own speed, pitch, volume and FX."))
+            menu.addAction(entry)
+            menu.addSeparator()
+            self._add_clip_actions(menu, clips, cursor.selectionStart() if offset is None else offset)
+            menu.addSeparator()
 
         explain = menu.addAction(tr("How will this be read?"))
         explain.setToolTip(tr("Show the selected text in the Lexicon tab, as your rules and the engine read it."))
-        explain.setEnabled(self.textCursor().hasSelection() and getattr(self.app, "lexicon_dock", None) is not None)
+        explain.setEnabled(cursor.hasSelection() and getattr(self.app, "lexicon_dock", None) is not None)
         explain.triggered.connect(self._explain_selection)
 
         # Plan 33: a selection inside a recording can become its speaker's clone.
-        cursor = self.textCursor()
         clone = menu.addAction(tr(clone_from_recording.MENU_TEXT))
         clone.setToolTip(tr("Make a Reference from the selected part of a recording, so an engine can speak in that "
                             "voice."))
         clone.setEnabled(cursor.hasSelection() and clone_from_recording.clone_span(
-            self.app.document, cursor.selectionStart(), cursor.selectionEnd()) is not None)
+            document, cursor.selectionStart(), cursor.selectionEnd()) is not None)
         clone.triggered.connect(self._clone_from_selection)
+        menu.addSeparator()
 
-        return menu
+    def _add_clip_actions(self, menu: QMenu, clips: list, offset: int) -> None:
+        seek = menu.addAction(tr("Move timeline here"))
+        seek.setToolTip(tr("Put the playhead on this word."))
+        seek.triggered.connect(lambda _checked=False: self.app.seek_to_offset(offset))
+        play = menu.addAction(tr("Play from here"))
+        play.setToolTip(tr("Play the timeline from this word."))
+        play.triggered.connect(lambda _checked=False: self._play_from(offset))
+        spoken = [clip for clip in clips if not imported.is_recording_clip(clip)]
+        if not spoken:
+            return
+        stale = self.app.document.dirty_ids()
+        generate = menu.addAction(tr("Generate") if len(spoken) > 1 or spoken[0].id in stale else tr("Regenerate"))
+        generate.setToolTip(tr("Generate the highlighted clips that need new audio.") if len(spoken) > 1
+                            else tr("Generate this clip's audio."))
+        reason = self.app.cannot_generate(spoken[0]) if len(spoken) == 1 else None
+        if reason:
+            generate.setEnabled(False)
+            generate.setToolTip(tr("{reason}: this clip can't be generated here.", reason=reason))
+        elif len(spoken) == 1:
+            generate.triggered.connect(lambda _checked=False: self.app.generate_clip(spoken[0].id))
+        else:
+            generate.triggered.connect(lambda _checked=False: self.app.generate_selection())
+
+    def _play_from(self, offset: int) -> None:
+        if self.app.seek_to_offset(offset):
+            self.app.transport.play()
 
     def _clone_from_selection(self) -> None:
         cursor = self.textCursor()
@@ -1975,12 +2686,6 @@ class TranscriptEditor(QTextEdit):
         text = self.textCursor().selectedText()
         if text.strip() and self.app.lexicon_dock is not None:
             self.app.lexicon_dock.show_text(text)
-
-    def _assign_character(self, character_id: str) -> None:
-        cursor = self.textCursor()
-        if not cursor.hasSelection():
-            return
-        self._push_assign_character(cursor.selectionStart(), cursor.selectionEnd(), character_id)
 
     # -- Copy/paste split-vs-inherit semantics ------------------------------
 
@@ -2142,6 +2847,7 @@ class TranscriptEditor(QTextEdit):
         imported words keep their timing. Qt's own drop does both in one
         edit, which reads to the document as the whole stretch between
         the two places being retyped. Other drops are Qt's."""
+        self._press_pos = None  # a drag of text ends here, without a mouse release
         mime = event.mimeData()
         own = self._is_own_drag(event)
         if mime is None or not mime.hasText() or not (own or mime.hasFormat(imported.WORDS_MIME_TYPE)):

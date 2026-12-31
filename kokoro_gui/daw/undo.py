@@ -69,6 +69,15 @@ class UndoStack:
         # (kokoro_gui/daw/lanes.py's relane). A module-level function, so a
         # deep copy of the stack never captures a bound object.
         self.follow_up = None
+        # The command `undo` or `redo` moved last, for a caller that has to
+        # act on what it changed (a linked character's library entry). None
+        # once `take_moved` was asked.
+        self._moved: "Command | None" = None
+
+    def take_moved(self) -> "Command | None":
+        """The command the last undo or redo moved, once."""
+        moved, self._moved = self._moved, None
+        return moved
 
     def push(self, command: Command) -> None:
         """Runs `command.do(document)`, records it as the most recent undoable
@@ -103,6 +112,7 @@ class UndoStack:
             return
         command = self._undo.pop()
         command.undo(self._document)
+        self._moved = command
         self._redo.append(command)
         self._touch()
 
@@ -112,6 +122,7 @@ class UndoStack:
             return
         command = self._redo.pop()
         command.do(self._document)
+        self._moved = command
         self._undo.append(command)
         self._touch()
 
@@ -691,6 +702,102 @@ class SetFieldCommand(Command):
             container.pop(self.key, None)
         else:
             container[self.key] = copy.deepcopy(self._previous)
+
+
+class CharacterFieldsCommand(Command):
+    """An edit to a character in the Characters window: its name, color, voice
+    settings and variants, before and after (`snapshot`). The window changes
+    the character as the user types and pushes this once the edit rests, so
+    `do` usually sets what is already there.
+
+    An engine change is not undoable (it loads a model), and a voice name
+    means nothing to another engine, so when the character has moved to
+    another engine since, only its name and color go back."""
+
+    VOICE_FIELDS = ("preset_data", "variants")
+
+    def __init__(self, character_id: str, before: dict, after: dict):
+        self.character_id = character_id
+        self.before = copy.deepcopy(before)
+        self.after = copy.deepcopy(after)
+
+    @classmethod
+    def snapshot(cls, character) -> dict:
+        return {name: copy.deepcopy(getattr(character, name))
+                for name in ("name", "highlight_color", "backend_id", *cls.VOICE_FIELDS)}
+
+    def _apply(self, document, values: dict) -> None:
+        character = document.get_character(self.character_id)
+        if character is None:
+            return
+        fields = ["name", "highlight_color"]
+        if character.backend_id == values["backend_id"]:
+            fields += self.VOICE_FIELDS
+        for name in fields:
+            setattr(character, name, copy.deepcopy(values[name]))
+        for track in document.tracks:
+            if track.character_id == character.id:
+                track.name = character.name
+
+    def do(self, document) -> None:
+        self._apply(document, self.after)
+
+    def undo(self, document) -> None:
+        self._apply(document, self.before)
+
+
+class RemoveCharacterCommand(Command):
+    """Takes a character out of the project and gives its clips to
+    `new_character_id`, on that character's track. The clips keep their own
+    settings, notes and takes; the new voice makes the generated ones stale.
+    Undo puts the character, its tracks and its clips back."""
+
+    def __init__(self, character_id: str, new_character_id=None):
+        self.character_id = character_id
+        self.new_character_id = new_character_id
+        self._character = None
+        self._index = 0
+        self._tracks: list = []
+        self._orders: dict = {}
+        self._made_track_id = None
+        self._clips: list = []
+
+    def do(self, document) -> None:
+        character = document.get_character(self.character_id)
+        self._character = character
+        if character is None:
+            return
+        self._index = document.characters.index(character)
+        self._orders = {t.id: t.order_index for t in document.tracks}
+        self._clips = [(c.id, c.track_id) for c in document.clips if c.character_id == character.id]
+        track_id = document.track_for_character(self.new_character_id, create=True) if self._clips else None
+        self._made_track_id = track_id if track_id not in self._orders else None
+        own = {t.id for t in document.tracks if t.character_id == character.id}
+        for clip_id, old_track_id in self._clips:
+            clip = document.get_clip(clip_id)
+            clip.character_id = self.new_character_id
+            # A clip dragged to someone else's lane stays there.
+            if track_id is not None and old_track_id in own:
+                clip.track_id = track_id
+        self._tracks = [t for t in document.tracks if t.character_id == character.id]
+        document.characters = [c for c in document.characters if c is not character]
+        document.tracks = [t for t in document.tracks if t.character_id != character.id]
+        for i, track in enumerate(sorted(document.tracks, key=lambda t: t.order_index)):
+            track.order_index = i
+
+    def undo(self, document) -> None:
+        if self._character is None:
+            return
+        characters = list(document.characters)
+        characters.insert(min(self._index, len(characters)), self._character)
+        document.characters = characters
+        document.tracks = [t for t in document.tracks if t.id != self._made_track_id] + self._tracks
+        for track in document.tracks:
+            track.order_index = self._orders.get(track.id, track.order_index)
+        for clip_id, track_id in self._clips:
+            clip = document.get_clip(clip_id)
+            if clip is not None:
+                clip.character_id, clip.track_id = self.character_id, track_id
 
 
 class SetActiveTakeCommand(Command):

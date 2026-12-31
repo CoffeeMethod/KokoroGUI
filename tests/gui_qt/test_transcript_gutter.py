@@ -129,7 +129,9 @@ def test_clicking_a_label_opens_a_picker_listing_characters(qt_app):
     rect, line_start, line_end = gutter._label_rects[0]
     menu = gutter._build_picker_menu(line_start, line_end)
 
-    assert [a.text() for a in menu.actions()] == [c.name for c in qt_app.document.characters]
+    entries = [a.text() for a in menu.actions() if not a.isSeparator()]
+    assert entries == [c.name for c in qt_app.document.characters] + ["New character...", f"Edit {alice.name}..."]
+    assert [a.text() for a in menu.actions() if a.isChecked()] == [alice.name]
 
 
 def test_picker_action_reassigns_the_clicked_clip(qt_app):

@@ -1,8 +1,8 @@
 """Engine backend abstraction (PLAN_qt_and_engine_abstraction.md workstream 1).
 
 Importing this package loads no backend. The registry calls `load_engines`
-on its first query: it imports the built-in "audio8", "dummy", "kokoro", "luxtts" and "pokka"
-backends, then every `kokorogui.engines` entry point (a plugin engine),
+on its first query: it imports the built-in backends (`catalog.py` lists
+them), then every `kokorogui.engines` entry point (a plugin engine),
 each on its own, so one that fails (the `kokoro` package isn't installed, a
 broken plugin) is marked unavailable instead of taking the others down, and
 a project that uses it opens with that engine named "(not installed)"
@@ -16,16 +16,11 @@ import importlib
 import importlib.metadata
 
 from kokoro_gui.engines import base, registry
+from kokoro_gui.engines.catalog import BUILTIN_MODELS
 
-# (engine id, display name, module): the display name is here as well as on
-# the adapter, for when the module can't be imported.
-BUILTIN_ENGINES = (
-    ("audio8", "Audio8 TTS (voice cloning)", "kokoro_gui.engines.audio8_tts"),
-    ("dummy", "Dummy (offline test tone)", "kokoro_gui.engines.dummy"),
-    ("kokoro", "Kokoro (local)", "kokoro_gui.engines.kokoro"),
-    ("luxtts", "LuxTTS (voice cloning)", "kokoro_gui.engines.luxtts"),
-    ("pokka", "Pokka (voice cloning)", "kokoro_gui.engines.pokka"),
-)
+# (engine id, display name, module), from the catalog: the display name is
+# there as well as on the adapter, for when the module can't be imported.
+BUILTIN_ENGINES = tuple((info.id, info.name, info.module) for info in BUILTIN_MODELS)
 
 ENTRY_POINT_GROUP = "kokorogui.engines"
 

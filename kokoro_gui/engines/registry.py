@@ -142,6 +142,21 @@ def get_display_name(engine_id: str) -> str:
     return _display_names.get(engine_id, engine_id)
 
 
+def get_model_info(engine_id: str):
+    """What Options > Models says about `engine_id`: its catalog entry, the
+    adapter's own `model_info`, or one made from the adapter."""
+    from kokoro_gui.engines import catalog
+
+    _ensure_loaded()
+    info = catalog.get(engine_id) or getattr(_registry.get(engine_id), "model_info", None)
+    if isinstance(info, catalog.ModelInfo):
+        return info
+    factory = _registry.get(engine_id)
+    clones = bool(getattr(get_capabilities(engine_id), "supports_voice_cloning", False))
+    return catalog.ModelInfo(id=engine_id, name=get_display_name(engine_id), clones=clones,
+                             builtin_voices=factory is not None and getattr(factory, "voice_kind", "") != "reference")
+
+
 def unregister_engine(engine_id: str) -> None:
     """Remove a registered engine id (mainly for test teardown)."""
     _registry.pop(engine_id, None)

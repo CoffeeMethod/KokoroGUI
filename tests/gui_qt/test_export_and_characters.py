@@ -269,9 +269,11 @@ def test_characters_dialog_variants_table_edits_the_character(qt_app, monkeypatc
 
     dialog.add_variant()
     dialog.variants_table.item(0, 0).setText("angry")
-    dialog.variants_table.cellWidget(0, 1).setCurrentText("angry_ref")
+    combo = dialog.variants_table.cellWidget(0, 1)
+    assert not combo.isEditable()  # picked from the list
+    combo.setCurrentText("am_adam")
 
-    assert character.variants == {"angry": "angry_ref"}
+    assert character.variants == {"angry": "am_adam"}
     dialog.remove_variant()
     assert character.variants == {}
 

@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from kokoro_gui import i18n
 from kokoro_gui.audio.mixer import DEFAULT_DUCK_DB
+from kokoro_gui.core import model_prefs
 from kokoro_gui.daw.arrangement import (
     DEFAULT_GAP_S, DEFAULT_HEADING_GAP_S, DEFAULT_PARAGRAPH_GAP_S, align_onset_enabled, gap_jitter_range,
 )
@@ -194,7 +195,11 @@ class SettingsWindow(QDialog):
             shared, {f.key: self.app.settings.get(f.key, spec.SETTINGS_DEFAULTS.get(f.key, f.default))
                      for f in shared})
         layout.addWidget(self.shared_performance_form)
+        in_use = {self.app.default_engine_id, *(c.backend_id for p in self.app.open_projects()
+                                                for c in p.document.characters)}
         for engine_id in engine_registry.list_engines():
+            if engine_id not in in_use and model_prefs.state_of(self.app.settings, engine_id) == model_prefs.HIDDEN:
+                continue
             schema = engine_registry.get_config_schema(engine_id)
             name = engine_registry.get_display_name(engine_id)
             fields = [dataclasses.replace(f, group=name) for f in per_engine_fields(schema)

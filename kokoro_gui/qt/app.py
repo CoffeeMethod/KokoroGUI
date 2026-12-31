@@ -46,6 +46,7 @@ import copy
 import json
 import os
 from contextlib import contextmanager
+import shutil
 import tempfile
 import threading
 import time
@@ -53,7 +54,9 @@ import time
 import playback
 from PySide6.QtCore import QEvent, QFileSystemWatcher, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMessageBox, QSizePolicy, QWidget
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QFileDialog, QInputDialog, QMainWindow, QMessageBox, QSizePolicy, QWidget,
+)
 
 from kokoro_gui.daw import library as character_library, revision, wordalign
 from kokoro_gui.daw.migration import import_presets_to_library, link_exact_matches
@@ -72,13 +75,16 @@ from kokoro_gui.daw.mixdown import duck_db_setting
 from kokoro_gui.daw.reference import SOURCE_TRACK_KEY, reference_slices, source_track_settings
 from kokoro_gui.daw import split_join
 from kokoro_gui.daw.undo import (
-    ImportBedCommand, ImportCuesCommand, ImportRecordingCommand, JoinClipsCommand,
+    CharacterFieldsCommand, ImportBedCommand, ImportCuesCommand, ImportRecordingCommand, JoinClipsCommand,
     SetFieldCommand, SplitClipCommand,
 )
 from kokoro_gui import i18n, logging_setup
-from kokoro_gui.core import config as core_config, engines as core_engines, keys as core_keys, render as core_render
+from kokoro_gui.core import (
+    config as core_config, engines as core_engines, keys as core_keys, model_prefs, render as core_render,
+)
 from kokoro_gui.engine import cache_admin, runtime, text_extraction
 from kokoro_gui.engine.lexicon import normalize_rules
+from kokoro_gui.engine.presets import resolve_ir
 from kokoro_gui.engines import registry as engine_registry
 from kokoro_gui.engines.missing import MissingBackend
 from kokoro_gui.i18n import N_, ntr, tr
@@ -90,7 +96,7 @@ from kokoro_gui.qt.storage_dialog import StorageDialog, trim_in_background
 from kokoro_gui.qt.about_dialog import (
     SHORTCUT_DESCRIPTION_PROPERTY, SHORTCUT_GROUP_PROPERTY, AboutDialog, ShortcutsDialog, device_summary,
 )
-from kokoro_gui.qt import keymap, preview_target
+from kokoro_gui.qt import keymap, preview_target, reference_moves
 from kokoro_gui.qt import recording_import, resume_view
 from kokoro_gui.qt.gen_queue import GenerationQueueMixin
 from kokoro_gui.qt.listen_through import ListenThroughMixin
@@ -117,6 +123,7 @@ from kokoro_gui.audio import post  # noqa: E402
 from kokoro_gui.audio.transport import MONITOR_MODES, ScheduledClip, Transport  # noqa: E402
 from kokoro_gui.daw.arrangement import clip_audio_duration_s  # noqa: E402
 from kokoro_gui.qt.characters_dialog import CharactersDialog  # noqa: E402
+from kokoro_gui.qt.models_window import ModelsWindow  # noqa: E402
 from kokoro_gui.qt.fx_presets import list_fx_preset_names  # noqa: E402
 from kokoro_gui.qt.docks import (  # noqa: E402
     FXDock, LexiconDock, MixingDock, OutlineDock, OutputDock, ProofDock, QueueDock, SettingsDock, TimelineDock, TranscriptDock,
@@ -288,11 +295,13 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         self._schedule_memo: dict = {}
         self._fingerprint_scope = None
         self._ready_backends: set = set()
+        self._ready_futures: dict = {}  # engine id -> its load's Future
         self._last_active_engine_id = None
         # The engine whose voice editor the Voices tab shows (grill EN3):
         # runtime only. A selection change moves it to the active
         # character's engine; the tab's own Engine combo moves it anywhere.
         self.voices_engine_id: str | None = None
+        self._models_window = None
         self._characters_dialog = None
         self.projectIoProgress.connect(self._on_project_io_progress)
         self._projectIoFinished.connect(self._on_project_io_finished)
@@ -690,7 +699,20 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
             return
         self._ready_backends.add(backend.id)
         lang_code = self.engine_settings(backend.id).get("lang_code")
-        backend.ensure_ready(lang_code, device=self.settings.get("device", "auto"))
+        self._ready_futures[backend.id] = backend.ensure_ready(lang_code, device=self.settings.get("device", "auto"))
+
+    def load_state(self, backend) -> str:
+        """"ready", "loading" or "failed", starting a load that never ran. A
+        failed one is forgotten, so the next call tries again."""
+        if backend.is_ready():
+            return "ready"
+        future = self._ready_futures.get(backend.id)
+        if backend.id in self._ready_backends and future is not None and future.done():
+            self._ready_backends.discard(backend.id)
+            self._ready_futures.pop(backend.id, None)
+            return "failed"
+        self._ensure_backend_ready(backend)
+        return "loading"
 
     def engine_settings(self, engine_id: str) -> dict:
         """The per-engine settings of `engine_id` (grill EN5): the schema
@@ -849,11 +871,16 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
     def bridge(self):
         return self._bridges[self.backend.id]
 
-    def set_character_engine(self, character, engine_id: str) -> bool:
-        """The engine pickers (Settings tab, Edit > Characters): `character`
-        generates with `engine_id` from now on. The backend is made resident
-        and its pipeline loads. The voice follows grill EN2
-        (`_voice_after_engine_change`); variants stay. Not undoable. Refused
+    def set_character_engine(self, character, engine_id: str, *, carry: bool = True, transcripts=None,
+                             parent=None) -> bool:
+        """The model pickers (Voice & Clip, Edit > Characters, Options >
+        Models): `character` generates with `engine_id` from now on. The
+        backend is made resident and its pipeline loads. Between two cloning
+        engines the References of its voice and variants go along
+        (`reference_moves.carry_voices`, which may ask, and a Cancel there
+        changes nothing; `carry=False` is for a caller that picks the voice
+        itself). Otherwise the voice follows grill EN2
+        (`_voice_after_engine_change`) and variants stay. Not undoable. Refused
         while another job runs, for an unknown engine, and while a generate
         runs that uses the character's engine or `engine_id` (the engine
         would load under the worker)."""
@@ -869,14 +896,24 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         backend = self._backend_for(engine_id)
         if backend is None:
             return False
+        renamed = {}
+        if carry:
+            renamed = reference_moves.carry_voices(self, character, backend, transcripts, parent)
+            if renamed is None:
+                return False
         character.backend_id = engine_id
-        voice = self._voice_after_engine_change(character.preset_data.get("voice"), backend)
+        voice = character.preset_data.get("voice")
+        voice = self._voice_after_engine_change(renamed.get(voice, voice), backend)
+        if renamed:
+            character.variants = {k: renamed.get(v, v) for k, v in (character.variants or {}).items()}
         if voice:
             character.preset_data["voice"] = voice
         else:
             character.preset_data.pop("voice", None)
         self._ensure_backend_ready(backend)
         self._on_active_backend_maybe_changed(force=True)
+        if renamed:
+            self.refresh_voice_choices()
         self.commit_character_edit(character)
         return True
 
@@ -1130,6 +1167,10 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         self.settings_window_action.setToolTip(tr("Program and project settings: generation, performance, "
                                                   "pacing, tracks, timecode."))
         self.options_menu.addAction(self.settings_window_action)
+        self.models_action = self._action(tr("&Models..."), lambda: self.open_models_window())
+        self.models_action.setToolTip(tr("See every model and who uses it, pick your favorites, and compare a cloned "
+                                         "voice on two of them."))
+        self.options_menu.addAction(self.models_action)
         self.options_menu.addSeparator()
         self.device_menu = self.options_menu.addMenu(tr("Device"))
         self.device_group = QActionGroup(self)
@@ -1198,6 +1239,22 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         self.paste_splits_action.setChecked(bool(self.settings.get("character_fx_paste_splits", True)))
         self.paste_splits_action.toggled.connect(lambda v: self._set_setting("character_fx_paste_splits", v))
         self.options_menu.addAction(self.paste_splits_action)
+
+        self.click_seeks_action = QAction(tr("Click moves timeline"), self)
+        self.click_seeks_action.setToolTip(tr("A click on a word in the transcript puts the playhead on that word. "
+                                              "Off, Ctrl+click does."))
+        self.click_seeks_action.setCheckable(True)
+        self.click_seeks_action.setChecked(bool(self.settings.get("transcript_click_seeks", False)))
+        self.click_seeks_action.toggled.connect(lambda v: self._set_setting("transcript_click_seeks", v))
+        self.options_menu.addAction(self.click_seeks_action)
+
+        self.transcript_colors_action = QAction(tr("Character colors in the transcript"), self)
+        self.transcript_colors_action.setToolTip(tr("Tint each character's text with its color. Off, the names in "
+                                                    "the margin say who speaks."))
+        self.transcript_colors_action.setCheckable(True)
+        self.transcript_colors_action.setChecked(bool(self.settings.get("transcript_colors", True)))
+        self.transcript_colors_action.toggled.connect(self.set_transcript_colors)
+        self.options_menu.addAction(self.transcript_colors_action)
 
         self.notify_sound_action = QAction(tr("Sound when a long job finishes"), self)
         self.notify_sound_action.setToolTip(tr("Play a sound when a job that took a while ends and another "
@@ -1697,6 +1754,10 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         if self.proof_dock is not None:
             self.proof_dock.refresh()
         self.refresh_targets()
+        if self._characters_dialog is not None:
+            self._characters_dialog.sync()
+        if self._models_window is not None:
+            self._models_window.sync()
 
     def refresh_targets(self) -> None:
         """What the Voice & Clip and Audio FX tabs edit and what Preview
@@ -4049,13 +4110,84 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
 
     # --- Edit menu ------------------------------------------------------------
 
-    def open_characters_dialog(self) -> None:
-        dialog = CharactersDialog(self)
-        self._characters_dialog = dialog
-        try:
-            dialog.exec()
-        finally:
-            self._characters_dialog = None
+    def add_character(self, name: str = "") -> Character:
+        """A new local character in the open document (WF6), or the one that
+        already has this name. "" takes the next free "Character n". No
+        track until the transcript uses it (grill PR4)."""
+        document = self.document
+        name = " ".join((name or "").split())
+        existing = document.get_character_by_name(name) if name else None
+        if existing is not None:
+            return existing
+        names = {c.name for c in document.characters}
+        base = name or "Character"
+        name, n = base, 2
+        while name in names:
+            name, n = f"{base} {n}", n + 1
+        color = DEFAULT_HIGHLIGHT_PALETTE[len(document.characters) % len(DEFAULT_HIGHLIGHT_PALETTE)]
+        character = self.make_character(name, color)
+        document.characters.append(character)
+        self.commit_character_edit(character, write_through=False)
+        return character
+
+    def ask_new_character(self):
+        """The name prompt behind the transcript's "New..." entries. None
+        when it was cancelled or left blank."""
+        name, ok = QInputDialog.getText(self, tr("New character"), tr("Name:"))
+        return self.add_character(name) if ok and name.strip() else None
+
+    def reload_selection_docks(self) -> None:
+        """Voice & Clip and Audio FX read the selected clip again, after its
+        settings changed somewhere else."""
+        if self.settings_dock is not None:
+            self.settings_dock._build_for_selection()
+        if self.fx_dock is not None:
+            self.fx_dock.refresh_for_selection()
+
+    def open_characters_dialog(self, character_id: str | None = None) -> None:
+        """Edit > Characters: a window of its own beside this one, on
+        `character_id`, else on the character the selection points at. The
+        transcript stays usable, and a second call brings the open window
+        forward."""
+        dialog = self._characters_dialog
+        if dialog is None:
+            dialog = self._characters_dialog = CharactersDialog(self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            dialog.finished.connect(self._on_characters_dialog_closed)
+        active = self.active_character()
+        dialog.select_character(character_id or (active.id if active is not None else None))
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        dialog.list.setFocus()
+
+    def open_models_window(self, engine_id: str | None = None) -> None:
+        """Options > Models, on `engine_id`, else on the model in use. One
+        window beside this one, like Edit > Characters."""
+        window = self._models_window
+        if window is None:
+            window = self._models_window = ModelsWindow(self)
+            window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            window.finished.connect(self._on_models_window_closed)
+        window.select_model(engine_id or self.backend.id)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        window.list.setFocus()
+
+    def _on_models_window_closed(self, _result: int = 0) -> None:
+        self._models_window = None
+
+    def set_model_state(self, engine_id: str, state: str) -> None:
+        """Favorite, more or hidden (`core/model_prefs.py`). The pickers read
+        it when they open."""
+        for key, value in model_prefs.with_state(self.settings, engine_id, state).items():
+            self._set_setting(key, value)
+        if self._models_window is not None:
+            self._models_window.sync()
+
+    def _on_characters_dialog_closed(self, _result: int = 0) -> None:
+        self._characters_dialog = None
 
     def on_characters_changed(self) -> None:
         if self.editor is not None:
@@ -4139,29 +4271,7 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
                                                          "again."))
             return False
 
-        # The character's voice on its own engine (the selected clip's
-        # character, else the first), over the project defaults.
-        state = dict(self.settings_dock.get_state())
-        engine = self.engine_settings(backend.id)
-        state["lang_code"], state["voice"] = engine.get("lang_code"), engine.get("voice")
-        if character is not None:
-            for key in ("voice", "speed", "lang_code"):
-                if character.preset_data.get(key) not in (None, ""):
-                    state[key] = character.preset_data[key]
-        extra_config = {
-            "volume": state["volume"],
-            "pitch": state["pitch"],
-            "normalize": state["normalize"],
-            "trim_silence": state["trim_silence"],
-            "lexicon": self.settings.get("lexicon", []) if lexicon is None else lexicon,
-        }
-        # Preview uses the same model settings and bundled reference as clips.
-        for key, default in self._model_fields(backend):
-            extra_config[key] = engine.get(key, default)
-        extra_config["project_dir"] = self.project_dir
-        if self.settings_dock.apply_fx_enabled():
-            extra_config.update(self.fx_dock.project_fx_state())
-
+        state, extra_config = self._preview_request(backend, character, lexicon)
         self._remove_preview_file()
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="kokorogui-preview-")
         os.close(fd)
@@ -4181,6 +4291,51 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
                                  extra_config, lang_code=state["lang_code"])
         future.add_done_callback(_done)
         return True
+
+    def _preview_request(self, backend, character, lexicon=None) -> tuple:
+        """`(state, extra_config)` for `backend.preview`: `character` as it
+        would speak on `backend`, with its FX."""
+        # The character's voice on its own engine (the selected clip's
+        # character, else the first), over the project defaults.
+        state = dict(self.settings_dock.get_state())
+        engine = self.engine_settings(backend.id)
+        state["lang_code"], state["voice"] = engine.get("lang_code"), engine.get("voice")
+        if character is not None:
+            for key in ("voice", "speed", "lang_code"):
+                if character.preset_data.get(key) not in (None, ""):
+                    state[key] = character.preset_data[key]
+        extra_config = {
+            "volume": state["volume"],
+            "pitch": state["pitch"],
+            "normalize": state["normalize"],
+            "trim_silence": state["trim_silence"],
+            "lexicon": self.settings.get("lexicon", []) if lexicon is None else lexicon,
+        }
+        if character is not None:
+            extra_config.update({key: character.preset_data[key] for key in ("volume", "pitch")
+                                 if character.preset_data.get(key) is not None})
+        # Preview uses the same model settings and bundled reference as clips.
+        for key, default in self._model_fields(backend):
+            extra_config[key] = engine.get(key, default)
+        extra_config["project_dir"] = self.project_dir
+        fx = fx_resolve.resolve_fx(self, character=character)
+        if fx.apply_fx:
+            extra_config.update(fx.values)
+        return state, extra_config
+
+    def render_sample(self, text: str, character, output_path: str, voice: str, project_dir: str):
+        """`text` as `character` with `voice`, read from `project_dir`, into
+        `output_path`; the preview's Future (Options > Models' compare, which
+        plays it itself). Nothing in the project or the cache changes."""
+        backend = self.backend_for_character(character)
+        state, extra_config = self._preview_request(backend, character)
+        extra_config["project_dir"] = project_dir
+        impulse = resolve_ir(extra_config.get("convolution_ir"), self.project_dir)
+        if impulse:  # the project's own, which `project_dir` doesn't have
+            folder = os.path.join(project_dir, "fx", "ir")
+            os.makedirs(folder, exist_ok=True)
+            shutil.copyfile(impulse, os.path.join(folder, os.path.basename(impulse)))
+        return backend.preview(text, voice, state["speed"], output_path, extra_config, lang_code=state["lang_code"])
 
     # --- spelling ----------------------------------------------------------
 
@@ -4221,6 +4376,12 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         if not self.settings.get("spellcheck", False):
             return None
         return self.spell_dictionary_for(character)
+
+    def set_transcript_colors(self, on: bool) -> None:
+        """Options > Character colors in the transcript."""
+        self._set_setting("transcript_colors", bool(on))
+        if self.editor is not None:
+            self.editor.rehighlight()
 
     def set_spellcheck(self, on: bool) -> None:
         """Options > Spellcheck."""
@@ -4762,26 +4923,37 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         return None
 
     def seek_to_offset(self, offset: int) -> bool:
-        """Ctrl+click in the transcript: seek the transport to the word at
-        document `offset` (the clip's start when it has no word times).
-        False when the offset isn't inside a placed clip, or when the
-        transcript shows a subproject the transport isn't playing."""
+        """Ctrl+click in the transcript, a plain click with Options > Click
+        moves timeline on, and its context menu: seek the transport to the
+        word at document `offset`. Between words it is the word before. A
+        clip with no word times has no exact place for a word, so the place
+        is estimated from how far into the text it is. The end of a line
+        counts as its last word. False when the offset isn't inside a placed
+        clip, or when the transcript shows a subproject the transport isn't
+        playing."""
         if self.focus is not self.level:
             return False
-        clip = self.document.clip_covering(offset)
+        document = self.document
+        clip = document.clip_covering(offset)
+        if clip is None and 0 < offset <= len(document.text) and document.text[offset - 1] != "\n":
+            offset -= 1
+            clip = document.clip_covering(offset)
         if clip is None:
             return False
         placed = self.current_arrangement().by_clip_id().get(clip.id)
         if placed is None:
             return False
-        target = placed.start_s
+        target, best = None, -1
         for segment, seg_start, scale in segment_timeline(placed):
             for index, word in enumerate(segment.words or []):
                 span = self._word_offsets(clip, segment, index)
-                if span is not None and span[0] <= offset < span[1]:
-                    target = seg_start + float(word[1]) * scale
-                    self.transport.seek(target)
-                    return True
+                if span is not None and best < span[0] <= offset:
+                    target, best = seg_start + float(word[1]) * scale, span[0]
+        if target is None:
+            target = placed.start_s
+            extent = document.clip_extent(clip.id)
+            if extent is not None and not clip.has_placeholder and not any(s.words for s in clip.segments):
+                target += placed.duration_s * (offset - extent[0]) / max(1, extent[1] - extent[0])
         self.transport.seek(target)
         return True
 
@@ -5100,10 +5272,27 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
     # --- undo/redo -----------------------------------------------------------
 
     def undo(self) -> None:
+        self._flush_character_edits()
         self.editor.undo_coordinator.undo()
 
     def redo(self) -> None:
+        self._flush_character_edits()
         self.editor.undo_coordinator.redo()
+
+    def _flush_character_edits(self) -> None:
+        """An edit still resting in the Characters window becomes a step of
+        its own first."""
+        if self._characters_dialog is not None:
+            self._characters_dialog.flush_edits()
+
+    def after_undo_or_redo(self, command) -> None:
+        """A character the command changed goes to its library entry too, as
+        the edit itself did (WF5)."""
+        for step in getattr(command, "commands", None) or [command]:
+            if isinstance(step, CharacterFieldsCommand):
+                character = self.document.get_character(step.character_id)
+                if character is not None:
+                    self.commit_character_edit(character)
 
     # --- lifecycle -----------------------------------------------------------
 
@@ -5179,6 +5368,8 @@ class QtTTSApp(SubprojectsMixin, GenerationQueueMixin, ProofMixin, ListenThrough
         qt_settings.save_settings(CONFIG_FILE, self.settings)
         self._closed = True
         self._remove_preview_file()
+        if self._models_window is not None:
+            self._models_window.done(0)  # its takes are temp files
         if self.mixing_dock is not None:
             self.mixing_dock.remove_preview_file()
         for engine_id, backend in self._backends.items():

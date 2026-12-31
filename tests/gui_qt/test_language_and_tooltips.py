@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from kokoro_gui import i18n
 from kokoro_gui.qt import localize, tips
 from kokoro_gui.qt.characters_dialog import CharactersDialog
+from kokoro_gui.qt.models_window import ModelsWindow
 from kokoro_gui.qt.settings_window import SettingsWindow
 from kokoro_gui.qt.storage_dialog import StorageDialog
 from kokoro_gui.qt.welcome_dialog import WelcomeDialog
@@ -116,7 +117,7 @@ def test_the_docks_have_tooltips(qt_app):
     assert [m for dock in docks for m in _without_tooltip(dock)] == []
 
 
-@pytest.mark.parametrize("build", [SettingsWindow, CharactersDialog, StorageDialog, WelcomeDialog])
+@pytest.mark.parametrize("build", [SettingsWindow, CharactersDialog, ModelsWindow, StorageDialog, WelcomeDialog])
 def test_the_dialogs_have_tooltips(qt_app, qtbot, build):
     dialog = build(qt_app)
     qtbot.addWidget(dialog)

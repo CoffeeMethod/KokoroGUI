@@ -166,10 +166,13 @@ changes. `tests/plugins/toneclone.py` is a complete small example.
    optional, and consume reviewed text when supplied. Override
    `reference_transcription_duration(config)` if the model uses only an excerpt: the default
    is `None` for the full WAV, and the editor transcribes the reported duration on its worker.
-3. Register it. In this repo, add a line to `BUILTIN_ENGINES` in `kokoro_gui/engines/__init__.py`
-   and call `register_engine(...)` at the bottom of the module. As a separate package, declare an
-   entry point in the `kokorogui.engines` group naming the module or the adapter class. An engine
-   whose import fails is listed as "(not installed)" instead of stopping the app.
+3. Register it. In this repo, add a `ModelInfo` to `BUILTIN_MODELS` in
+   `kokoro_gui/engines/catalog.py` (the module to load, a name, a one-line summary, the license, a
+   link and the install commands) and call `register_engine(...)` at the bottom of the module. That
+   entry is all the window needs: Options > Models, the pickers and the compare read it. As a
+   separate package, declare an entry point in the `kokorogui.engines` group naming the module or
+   the adapter class, which may carry its own `ModelInfo` as `model_info`. An engine whose import
+   fails is listed as "(not installed)" instead of stopping the app.
 4. Add it to `tests/test_engine_contract.py`: its id in `ENGINES`, and either a fake for its model
    in the `contract_backend` fixture or a `make_contract_engine()` classmethod on the adapter that
    builds an engine without weights.

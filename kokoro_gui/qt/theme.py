@@ -40,8 +40,8 @@ DEFAULT_THEME = "dark"
 # are on every Linux box, Segoe UI on every Windows one.
 FONT_FAMILIES = ("Segoe UI", "Inter", "SF Pro Text", "Helvetica Neue", "Ubuntu", "Noto Sans", "DejaVu Sans")
 FONT_POINT_SIZE = 10
-# The transcript is read for minutes at a time; one point over the UI font.
-EDITOR_FONT_POINT_SIZE = FONT_POINT_SIZE + 1
+# The transcript is read for minutes at a time; two points over the UI font.
+EDITOR_FONT_POINT_SIZE = FONT_POINT_SIZE + 2
 
 
 @dataclass(frozen=True)
@@ -305,6 +305,7 @@ QCheckBox::indicator:checked, QGroupBox::indicator:checked {{
 QCheckBox::indicator:disabled {{ background: {pal.window}; }}
 QCheckBox::indicator:checked:disabled {{ background: {pal.text_muted}; border-color: {pal.text_muted}; }}
 QMenu::indicator {{ width: 14px; height: 14px; }}
+QMenu::icon {{ padding-left: 8px; }}
 
 QPushButton, QToolButton {{
     background: {pal.panel_alt}; color: {pal.text};
@@ -347,6 +348,19 @@ QToolButton[trackToggle="true"] {{
     min-width: 24px; max-width: 24px; min-height: 20px; max-height: 20px;
     padding: 0; border-radius: 3px; font-weight: 600;
 }}
+
+QFrame#transcript_toolbar {{ background: {pal.panel_alt}; border-radius: 14px; }}
+QFrame#transcript_toolbar QToolButton[autoRaise="true"] {{ border-radius: 10px; }}
+QFrame#transcript_toolbar QToolButton:checked {{
+    background: {_rgba(pal.accent, 0.24)}; color: {pal.text}; border-color: transparent;
+}}
+QFrame#highlight_bar, QFrame#speaker_picker {{
+    background: {pal.window}; border: 1px solid {pal.border}; border-radius: 8px;
+}}
+QFrame#highlight_bar QToolButton {{ border-radius: 6px; padding: 2px 8px; }}
+QFrame#highlight_bar QToolButton[current="true"] {{ background: {_rgba(pal.accent, 0.24)}; }}
+QFrame#speaker_picker QListWidget {{ background: transparent; border: none; }}
+QFrame#handover {{ background: {pal.panel}; border: 1px solid {pal.status_warning if pal.name == "dark" else pal.fit_over}; border-radius: 8px; }}
 
 QTabBar::tab {{
     background: transparent; color: {pal.text_muted};
@@ -427,6 +441,14 @@ def apply(qapp, name: str) -> Palette:
     pal = set_active(name)
     if qapp is None:
         return pal
+
+    # The arrows and check marks are SVGs, and Qt's SVG image plugin finds its
+    # library only once this module is loaded. Without it every combo box
+    # loses its arrow and looks like a text field.
+    try:
+        import PySide6.QtSvg  # noqa: F401
+    except ImportError:
+        pass
 
     # Fusion for both themes: it honors every QPalette role on every
     # platform (the native Windows style ignores most of them, and paints

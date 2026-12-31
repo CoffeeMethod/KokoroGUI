@@ -21,30 +21,33 @@ What's left is a header row with two combos above the editor:
   `clip.overrides["variant"]` through `SetFieldCommand`; "(default)" clears
   it.
 
-"Manage..." beside the Character combo opens the same dialog as its last
-entry. An empty transcript shows a line under the header with a link to
+"Characters..." at the right opens the same window as the Character combo's
+last entry. Colors and Click moves timeline switch the Options menu's entries
+of those names. An empty transcript shows a line under the header with a link to
 File > Import Text (`empty_state`).
 """
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDockWidget, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QDockWidget, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
-from kokoro_gui.daw.undo import SetClipFxCommand, SetFieldCommand
+from kokoro_gui.daw.undo import CompositeCommand, SetClipFxCommand, SetFieldCommand
 from kokoro_gui.engine import presets
 from kokoro_gui.engine.presets import filter_fx_preset_values
 from kokoro_gui.i18n import N_, tr
 from kokoro_gui.qt.empty_state import EmptyState
 from kokoro_gui.qt.find_bar import FindBar
 from kokoro_gui.qt.fx_presets import list_fx_preset_names
-from kokoro_gui.qt.transcript_editor import TranscriptEditor, clip_fx_name
+from kokoro_gui.qt.speaker_tools import color_dot
+from kokoro_gui.qt.transcript_editor import TranscriptEditor, clip_fx_name, own_settings
 
 FX_NONE_LABEL = N_("(none)")
 FX_EDIT_LABEL = N_("Edit in FX tab...")
 CHARACTER_MANAGE_LABEL = N_("Manage characters...")
 _MIXED_LABEL = N_("(mixed)")
+NO_CHARACTER_LABEL = N_("(no character)")
 VARIANT_DEFAULT_LABEL = N_("(default)")
 FX_TIP = N_("The FX of the caret's clip.")
 FX_NO_CLIP_TIP = N_("Put the caret in a clip to pick its FX.")
@@ -77,33 +80,42 @@ class TranscriptDock(QDockWidget):
         self.scope_bar.hide()
         layout.addWidget(self.scope_bar)
 
-        header = QHBoxLayout()
-        header.addWidget(QLabel(tr("Character:")))
+        self.toolbar = QFrame()
+        self.toolbar.setObjectName("transcript_toolbar")
+        header = QHBoxLayout(self.toolbar)
+        header.setContentsMargins(8, 3, 8, 3)
+        header.setSpacing(4)
         self.character_combo = QComboBox()
-        self.character_combo.setMinimumWidth(120)
+        self.character_combo.setAccessibleName(tr("Character"))
+        self.character_combo.setMinimumWidth(110)
+        self.character_combo.setMaximumWidth(260)
         self.character_combo.setToolTip(tr("The character of the selected text, else of the caret's clip, else of its "
                                            "line. Picking one assigns it."))
-        header.addWidget(self.character_combo, 1)
+        header.addWidget(self.character_combo, 2)
         self.manage_btn = QToolButton()
-        self.manage_btn.setText(tr("Manage..."))
+        self.manage_btn.setText(tr("Characters..."))
+        self.manage_btn.setAutoRaise(True)
         self.manage_btn.setToolTip(tr("Add, edit and remove characters (Edit > Characters)"))
         self.manage_btn.setAccessibleName(tr("Manage characters"))
         self.manage_btn.clicked.connect(lambda _checked=False: self.app.open_characters_dialog())
-        header.addWidget(self.manage_btn)
-        header.addSpacing(8)
         header.addWidget(QLabel(tr("FX:")))
         self.fx_combo = QComboBox()
-        self.fx_combo.setMinimumWidth(120)
+        self.fx_combo.setMinimumWidth(90)
         header.addWidget(self.fx_combo, 1)
         self.variant_label = QLabel(tr("Variant:"))
         self.variant_combo = QComboBox()
         self.variant_combo.setToolTip(tr("Which of the character's variants speaks this clip."))
-        self.variant_combo.setMinimumWidth(100)
-        header.addSpacing(8)
+        self.variant_combo.setMinimumWidth(90)
         header.addWidget(self.variant_label)
         header.addWidget(self.variant_combo, 1)
         header.addStretch(1)
-        layout.addLayout(header)
+        # The two page options, as buttons for the Options menu's entries.
+        self.colors_btn = self._option_button(tr("Colors"), self.app.transcript_colors_action)
+        self.click_seeks_btn = self._option_button(tr("Click moves timeline"), self.app.click_seeks_action)
+        header.addWidget(self.colors_btn)
+        header.addWidget(self.click_seeks_btn)
+        header.addWidget(self.manage_btn)
+        layout.addWidget(self.toolbar)
 
         self.empty_state = EmptyState({"import": lambda: self.app.import_text_action.trigger()})
         layout.addWidget(self.empty_state)
@@ -133,6 +145,20 @@ class TranscriptDock(QDockWidget):
         self.fx_combo.activated.connect(self._on_fx_activated)
         self.variant_combo.activated.connect(self._on_variant_activated)
         self.editor.cursorPositionChanged.connect(self.sync_header)
+        self.app.selection.changed.connect(self.sync_header)
+
+    @staticmethod
+    def _option_button(text: str, action) -> QToolButton:
+        """A button that shows and switches a checkable menu entry."""
+        button = QToolButton()
+        button.setText(text)
+        button.setAutoRaise(True)
+        button.setCheckable(True)
+        button.setChecked(action.isChecked())
+        button.setToolTip(action.toolTip())
+        button.toggled.connect(action.setChecked)
+        action.toggled.connect(button.setChecked)
+        return button
 
     def refresh_empty_state(self) -> None:
         self.empty_state.show_message(tr(EMPTY_TEXT) if self.editor.document().isEmpty() else "")
@@ -157,7 +183,6 @@ class TranscriptDock(QDockWidget):
             self.scope_label.setText(text)
             self.scope_back_btn.setText(tr("Back to {title}", title=self.app.level.title()))
         self.find_bar.on_busy_changed()
-        self.app.selection.changed.connect(self.sync_header)
         self.sync_header()
 
     # -- combo contents ----------------------------------------------------
@@ -168,7 +193,7 @@ class TranscriptDock(QDockWidget):
             self.character_combo.clear()
             self.character_combo.addItem(tr(_MIXED_LABEL), None)
             for character in self.app.document.characters:
-                self.character_combo.addItem(character.name, character.id)
+                self.character_combo.addItem(color_dot(character.highlight_color), character.name, character.id)
             self.character_combo.insertSeparator(self.character_combo.count())
             self.character_combo.addItem(tr(CHARACTER_MANAGE_LABEL), "__manage__")
         finally:
@@ -199,7 +224,14 @@ class TranscriptDock(QDockWidget):
         self._syncing = True
         try:
             character_id = clip.character_id if clip is not None else None
+            if character_id is None:
+                waiting = self.editor.pending_speaker()[1]
+                character_id = waiting.id if waiting is not None else None
             index = self.character_combo.findData(character_id) if character_id else 0
+            speakers = {c.character_id for c in self.editor.target_clips()}
+            if len(speakers) > 1:
+                index = 0
+            self.character_combo.setItemText(0, tr(_MIXED_LABEL) if len(speakers) > 1 else tr(NO_CHARACTER_LABEL))
             self.character_combo.setCurrentIndex(index if index >= 0 else 0)
 
             fx_name = clip_fx_name(self.app.document, clip) if clip is not None else None
@@ -259,12 +291,9 @@ class TranscriptDock(QDockWidget):
             return
         if not data:
             return
-        target = self.editor.current_target_range()
-        if target is None or target[1] <= target[0]:
-            return
-        start, end = target
-        self.editor._push_assign_character(start, end, data)
+        self.editor.set_speaker(data)
         self.sync_header()
+        self.editor.setFocus()
 
     def _on_fx_activated(self, index: int) -> None:
         if self._syncing:
@@ -299,6 +328,50 @@ class TranscriptDock(QDockWidget):
         self.app.schedule_save()
         self.app.refresh_timeline()
         self.sync_header()
+
+    # -- the context menu's clip settings ------------------------------------
+
+    @staticmethod
+    def own_settings(clip) -> list:
+        return own_settings(clip)
+
+    def _push_clip_commands(self, commands: list) -> None:
+        """One undo step, then everything that shows a clip's settings."""
+        if not commands:
+            return
+        self.app.document.undo_stack.push(commands[0] if len(commands) == 1 else CompositeCommand(commands))
+        self.editor.rehighlight()
+        self.app.schedule_save()
+        self.app.refresh_timeline()
+        self.sync_header()
+        self.app.reload_selection_docks()
+
+    def set_clip_overrides(self, clip_ids, values: dict) -> None:
+        """Sets each `values` key in every clip's `overrides`; None takes the
+        clip's own value off."""
+        clips = [c for c in map(self.app.document.get_clip, clip_ids) if c is not None]
+        self._push_clip_commands([SetFieldCommand("clip", clip.id, "overrides", value, key=key)
+                                  for key, value in values.items() for clip in clips
+                                  if (clip.overrides or {}).get(key) != value])
+
+    def clear_clip_settings(self, clip_ids) -> None:
+        """The clips follow their characters again."""
+        commands = []
+        for clip in (c for c in map(self.app.document.get_clip, clip_ids) if c is not None):
+            own = own_settings(clip)
+            commands += [SetFieldCommand("clip", clip.id, "overrides", None, key=key)
+                         for key in own if key != "fx_preset"]
+            if "fx_preset" in own:
+                commands.append(SetClipFxCommand(clip.id, None))
+        self._push_clip_commands(commands)
+
+    def apply_fx_preset_to_clips(self, clip_ids, preset_name: str) -> None:
+        values = None
+        if preset_name:
+            preset = presets.load_fx_preset(preset_name, self.app.project_dir)
+            values = filter_fx_preset_values(preset) if preset else None
+        self._push_clip_commands([SetClipFxCommand(clip_id, values, preset_name=preset_name or None)
+                                  for clip_id in clip_ids if self.app.document.get_clip(clip_id) is not None])
 
     def apply_fx_preset_to_clip(self, clip_id: str, preset_name: str) -> None:
         """Shared with the timeline's FX menu (`TimelineDock.on_fx_preset_requested`

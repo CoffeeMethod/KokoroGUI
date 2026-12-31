@@ -190,35 +190,6 @@ def test_already_tagged_line_is_not_reassigned_on_revisit(qtbot, qt_app):
 # Characters menu
 # ---------------------------------------------------------------------------
 
-def _characters_submenu(menu):
-    return next(a.menu() for a in menu.actions() if a.menu() is not None and a.text() == "Characters")
-
-
-def test_context_menu_lists_characters_and_disables_without_selection(qt_app):
-    editor = _editor(qt_app)
-    _set_text_via_real_edit(editor, "hello world")
-    editor.textCursor()  # no selection made
-
-    menu = editor._build_context_menu()
-    characters_menu = _characters_submenu(menu)
-    names = [a.text() for a in characters_menu.actions()]
-    assert names == [c.name for c in qt_app.document.characters]
-    assert characters_menu.isEnabled() is False
-
-
-def test_context_menu_characters_submenu_enabled_with_selection(qt_app):
-    editor = _editor(qt_app)
-    _set_text_via_real_edit(editor, "hello world")
-    cursor = editor.textCursor()
-    cursor.setPosition(0)
-    cursor.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
-    editor.setTextCursor(cursor)
-
-    menu = editor._build_context_menu()
-    characters_menu = _characters_submenu(menu)
-    assert characters_menu.isEnabled() is True
-
-
 def test_assign_character_directly_creates_clip_and_rehighlights(qt_app):
     editor = _editor(qt_app)
     _set_text_via_real_edit(editor, "hello world")
@@ -229,7 +200,7 @@ def test_assign_character_directly_creates_clip_and_rehighlights(qt_app):
     cursor.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
     editor.setTextCursor(cursor)
 
-    editor._assign_character(character.id)
+    editor.set_speaker(character.id)
 
     clip = qt_app.document.clip_covering(0)
     assert clip is not None

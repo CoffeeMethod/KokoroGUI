@@ -281,7 +281,7 @@ def test_the_correction_typed_inside_the_recording_takes_the_clone(qt_app, tmp_p
     editor.insertPlainText("fixed ")
     _select(editor, at, at + len("fixed"))
 
-    editor._assign_character(result.character.id)
+    editor.set_speaker(result.character.id)
 
     correction = document.clip_covering(at)
     assert correction.id != clip_id and correction.character_id == result.character.id

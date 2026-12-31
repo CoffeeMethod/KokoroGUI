@@ -258,6 +258,8 @@ SETTINGS_DEFAULTS = {
     "auto_split_by_paragraph": False,
     "character_fx_paste_splits": True,
     "character_fx_copy": True,
+    "transcript_click_seeks": False,  # Options > Click moves timeline: a click on a word moves the playhead to it
+    "transcript_colors": True,  # Options > Character colors in the transcript
     "notify_sound": True,       # Options > Sound when a long job finishes
     "snap_to_grid": False,      # the Timeline dock's Snap to grid button and the G key
     "playback_rate": 1.0,       # the Transport dock's speed combo and the [ ] keys, 0.5 to 2
@@ -333,6 +335,10 @@ SETTINGS_DEFAULTS = {
     # Per-engine settings (lang_code, num_threads, a backend's "Model"
     # group): {engine_id: {key: value}} (grill EN5, `QtTTSApp.engine_settings`).
     "engines": {},
+    # Engine ids the model pickers list first, and ones only Options > Models
+    # shows (kokoro_gui/core/model_prefs.py).
+    "model_favorites": [],
+    "model_hidden": ["dummy"],
     "asr_engine": "whisper",
     "lexicon": [],  # rules: {"find", "replace", "mode", "case"}, in order
     # Workspace layouts: {"Advanced": {"state": b64, "geometry": b64}, ...}

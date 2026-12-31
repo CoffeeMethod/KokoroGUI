@@ -389,7 +389,7 @@ class VoiceCloneDock(QDockWidget):
             QMessageBox.warning(self, tr("No character"), tr("Add a character in Edit > Characters first."))
             return
         if character.backend_id != self.backend_id:
-            if not self.app.set_character_engine(character, self.backend_id):
+            if not self.app.set_character_engine(character, self.backend_id, carry=False):
                 return
         character.preset_data["voice"] = name
         self.app.set_engine_setting(self.backend_id, "voice", name)

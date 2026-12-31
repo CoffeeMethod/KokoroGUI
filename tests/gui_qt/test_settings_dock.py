@@ -301,7 +301,7 @@ def test_engine_row_in_project_scope_sets_the_engine_for_new_characters(qt_app):
     new character gets."""
     dock = qt_app.settings_dock
     assert dock._mode == "none"
-    assert dock.engine_label.text() == "Engine for new characters:"
+    assert dock.engine_label.text() == "Model for new characters:"
     assert dock.engine_combo.isEnabled()
     assert dock.engine_combo.currentData() == "kokoro"
 

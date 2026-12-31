@@ -71,7 +71,7 @@ def test_assign_character_triggers_timeline_refresh_and_renders_block(qt_app, mo
     cursor.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
     editor.setTextCursor(cursor)
 
-    editor._assign_character(character.id)
+    editor.set_speaker(character.id)
 
     assert calls
     # refresh_timeline is monkeypatched to a no-op above, so drive a real

@@ -169,6 +169,14 @@
         <h3>Fixes</h3>
         <ul class="change-list">
           <li>
+            <h4>Dropdowns have their arrows back</h4>
+            <p>On some installs the arrows on dropdowns and number boxes, and the ticks in check boxes, were not drawn, so a dropdown looked like a text field.</p>
+          </li>
+          <li>
+            <h4>Highlighting text no longer jumps</h4>
+            <p>Dragging a highlight could suddenly grow to the whole clip and carry on from the wrong place. It happened when the drag entered a clip that wasn't selected yet, for example from the end of a line leftward, or into the next line and back. The highlight now stays exactly where you drag it.</p>
+          </li>
+          <li>
             <h4>A chapter with nobody assigned is spoken, not silent</h4>
             <p>An imported book chapter, or a credits subproject, has text but no clips until someone is assigned to it. Generate used to make 0.4 s of silence for it and mark it finished. It now runs Auto-split on the subproject first. Tagged lines go to their characters, and the rest goes to the project's first character. One undo inside the subproject takes that back. A subproject that got silence from an earlier version shows as stale, so Generate it again.</p>
           </li>
@@ -456,6 +464,34 @@
       <div class="change-group reveal">
         <h3>Editing</h3>
         <ul class="change-list">
+          <li>
+            <h4>The transcript is a page you write on</h4>
+            <p>The transcript is a centered page with more room between the lines, and the speakers' names sit in its margin in the normal text color beside a dot of their own color. Everything it did before is still there: tags, copy and paste with the character, recordings with word timing, spellcheck, find and replace, transcript details, the FX and Variant boxes.</p>
+            <p>There are new ways to say who speaks. Highlight some words and a small bar with the characters appears right there; a highlight that stops partway through a word takes the whole word, unless you hold Alt. Type <code>@</code> and a name to give the line to someone, and a name that doesn't exist yet makes a new character. On an empty line the character waits for what you type next. Text without a speaker says "Who?" in the margin, and a click picks one. A character that takes over in the middle of a line is named under the first one.</p>
+            <p>Right-clicking a line or a highlight lists the characters and the clip's own speed, pitch, volume, FX and variant, with a button that goes back to the character's settings. A clip with its own settings shows them under the name. The menu also has Move timeline here, Play from here, Generate and Edit for the character. The play button beside a stale clip is now a round arrow, because it makes new audio and doesn't play it.</p>
+            <p>Pasted text now comes in plain, without fonts or colors from a web page. With the caret at the end of a line, the Character box and the Voice &amp; Clip tab show that line's clip; they used to fall back to the defaults. Nothing about how a project is saved has changed.</p>
+          </li>
+          <li>
+            <h4>Click moves timeline</h4>
+            <p>With Options &gt; Click moves timeline on, or the button of that name above the transcript, a click on a word puts the playhead on that word and scrolls the timeline to it. While playing, playback jumps there. Dragging a highlight, a double click, typing and the arrow keys leave the timeline alone. It is off until you turn it on, and Ctrl+click works either way. Both now land on the word before when you click between words, and estimate the spot in a clip that has no word times yet, where they used to go to the clip's start.</p>
+          </li>
+          <li>
+            <h4>A new Characters window</h4>
+            <p>Edit &gt; Characters used to block the rest of the app. It is now a window you can leave open while you work in the transcript, and it opens on the character of the clip you are in. The list shows each character's voice, where it is stored and how many clips it speaks, with a search box over it. Speed, pitch and volume are in the window as well; characters had them all along, but only the Voice &amp; Clip tab could edit them. Export, Import and Save Voices and FX to Library moved into More. The voice is picked from a list, which now has the engine's other languages too, so there is no name to type.</p>
+            <p>Try voices... lists every voice of the character's engine and plays each one on the character's own last line, or on any line you type. Preview now uses the character's own volume, pitch and FX too.</p>
+            <p>Edits to a character can be undone, and Undo also takes back what they changed in the library. An engine change can't. Remove no longer refuses a character that has clips: it asks who speaks them from now on, and one Undo brings the character and its clips back.</p>
+          </li>
+          <li>
+            <h4>A Models window, and shorter model pickers</h4>
+            <p>Options &gt; Models lists every model, with a search. Click one to see how it gets its voices, its languages and license, and the characters that use it in the open projects and your library. One that isn't installed shows the commands that install it.</p>
+            <p>The star makes a model a favorite. A character's Model picker then lists your favorites, with the others under More models. Hide takes a model out of the pickers altogether, and characters that already use it keep working. Until you pick a favorite, the pickers list everything that isn't hidden. Dummy, the test tone, starts hidden. The choices are saved with the app's settings and not in a project.</p>
+            <p>Compare plays one cloned voice on two models. The sentence starts as the character's own last line, and you can type any other. Nothing is saved while you listen. "Use for" gives the character that model and says how many clips have to be generated again.</p>
+            <p>The Engine row in the Voice &amp; Clip tab, the Characters window and the Voices tab is now called Model.</p>
+          </li>
+          <li>
+            <h4>A cloned voice follows its character to another model</h4>
+            <p>Audio8, LuxTTS and Pokka each keep their own folder of References, so changing a cloned character's model used to lose its voice, and Pokka gave it a stock one without saying so. The recording and its transcript are now copied to the new model's folder, for the character's variants too, and the original stays where it was. If the new model has another voice of that name, the app asks which to use. Audio8 needs a transcript, so it asks for one when the Reference has none, and Auto-Transcribe can fill it in. Moving a cloned character to a model that can't clone asks first.</p>
+          </li>
           <li>
             <h4>Split and join a clip at the playhead</h4>
             <p>Edit &gt; Split Clip at Playhead cuts the clip under the playhead in two. The <code>S</code> key does the same while the timeline has the focus, so typing an "s" in the transcript or a field never splits anything. Right-clicking a clip block also offers Split here, which cuts at the clicked time instead of the playhead. The cut falls on the first letter of a word: the word under the playhead starts the second half, the next word when the playhead is in a gap, and the second word when the playhead is on the first. A clip without word times is cut in proportion to its characters and moved forward to the next word. The text doesn't change.</p>

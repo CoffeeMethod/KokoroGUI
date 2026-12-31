@@ -77,7 +77,7 @@ def test_typing_then_assigning_then_undo_twice_reverts_assignment_then_typing(qt
     cursor.setPosition(6)
     cursor.setPosition(11, QTextCursor.MoveMode.KeepAnchor)
     editor.setTextCursor(cursor)
-    editor._assign_character(character.id)
+    editor.set_speaker(character.id)
     assert len(qt_app.document.clips) == 1
 
     qt_app.undo()
@@ -97,14 +97,11 @@ def test_assign_character_then_undo_removes_the_clip(qt_app):
     _set_text_via_real_edit(editor, "hello world")
     character = qt_app.document.characters[0]
 
-    editor._assign_character(character.id)
-    assert len(qt_app.document.clips) == 0  # cursor had no selection - no-op
-
     cursor = editor.textCursor()
     cursor.setPosition(6)
     cursor.setPosition(11, QTextCursor.MoveMode.KeepAnchor)
     editor.setTextCursor(cursor)
-    editor._assign_character(character.id)
+    editor.set_speaker(character.id)
     assert len(qt_app.document.clips) == 1
 
     qt_app.undo()
@@ -121,7 +118,7 @@ def test_assign_character_undo_redo_restores_clip(qt_app):
     cursor.setPosition(6)
     cursor.setPosition(11, QTextCursor.MoveMode.KeepAnchor)
     editor.setTextCursor(cursor)
-    editor._assign_character(character.id)
+    editor.set_speaker(character.id)
 
     qt_app.undo()
     qt_app.redo()

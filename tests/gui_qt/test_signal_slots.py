@@ -81,14 +81,14 @@ def test_settings_from_the_menu_opens_with_no_page(qt_app, monkeypatch):
     opened.return_value.open.assert_called_once()
 
 
-def test_the_characters_export_and_import_buttons_pass_no_path(qt_app, monkeypatch):
+def test_the_characters_export_and_import_entries_pass_no_path(qt_app, monkeypatch):
     export, load = MagicMock(return_value=None), MagicMock(return_value=None)
     monkeypatch.setattr(share_dialogs, "export_to_file", export)
     monkeypatch.setattr(share_dialogs, "import_from_file", load)
     dialog = CharactersDialog(qt_app)
 
-    dialog.export_btn.click()
-    dialog.import_btn.click()
+    dialog.export_action.trigger()
+    dialog.import_action.trigger()
 
     assert export.call_args.kwargs["path"] is None
     assert load.call_args.kwargs["path"] is None
